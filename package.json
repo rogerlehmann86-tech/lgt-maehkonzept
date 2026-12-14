@@ -1,0 +1,1 @@
+{"name":"lgt-maehkonzept","private":true,"scripts":{"build":"python3 build.py"},"dependencies":{"pdf-lib":"1.17.1","pdfjs-dist":"3.11.174"}}
