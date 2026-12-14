@@ -1,4 +1,4 @@
-const endpoint='',key='';
+const endpoint='https://mvjlmubyyfckzxepixil.supabase.co',key='sb_publishable_UCNGucvzQgq3kmZtxo-Bpw_JiPDplZM';
 let auth=null,remote=[];
 async function api(path,method='GET',data){
  const res=await fetch(endpoint+path,{method,headers:{apikey:key,...(auth?{Authorization:'Bearer '+auth.access_token}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body:data?JSON.stringify(data):undefined});
@@ -8,16 +8,30 @@ async function api(path,method='GET',data){
 async function cloud(){
  const d=$('dlg');if(!d.open)d.showModal();
  if(!endpoint){d.innerHTML='<p>Supabase ist noch nicht eingerichtet. Lokales Speichern und Sicherungen sind verfügbar.</p><button onclick="this.closest(\'dialog\').close()">OK</button>';return}
- if(!auth){d.innerHTML='<h2>Supabase</h2><form id=signin><label>E-Mail<input id=mail type=email autocomplete=username required></label><label>Passwort<input id=pw type=password autocomplete=current-password required></label><button class=go>Anmelden</button> <button type=button onclick="this.closest(\'dialog\').close()">Schliessen</button></form>';$('signin').onsubmit=async e=>{e.preventDefault();try{auth=await api('/auth/v1/token?grant_type=password','POST',{email:$('mail').value,password:$('pw').value});cloud()}catch(e){alert(e.message)}};return}
+ if(!auth){d.innerHTML='<h2>LGT Mähkonzept</h2><p>Mit deinem Zugang zum Rechnungstool anmelden.</p><form id=signin><label>E-Mail<input id=mail type=email autocomplete=username required></label><label>Passwort<input id=pw type=password autocomplete=current-password required></label><button class=go>Anmelden</button> <button type=button onclick="this.closest(\'dialog\').close()">Schliessen</button></form>';$('signin').onsubmit=async e=>{e.preventDefault();try{auth=await api('/auth/v1/token?grant_type=password','POST',{email:$('mail').value,password:$('pw').value});let staff=await api('/rest/v1/lgt_staff?select=active&active=eq.true');if(!staff.length)throw Error('Kein aktiver LGT-Zugang.');init();cloud()}catch(e){auth=null;alert(e.message)}};return}
  d.innerHTML='<p>Lade Aufträge …</p><button onclick="this.closest(\'dialog\').close()">Schliessen</button>';
  try{remote=await api('/rest/v1/lgt_maehkonzepte?select=nummer,projekt,stand&order=nummer.desc');
- d.innerHTML='<h2>Meine Aufträge</h2><p>'+esc(auth.user.email)+'</p><p>Speichern überträgt den aktuellen Auftrag inklusive Offerte. Lokale Kopien bleiben nach dem Abmelden im Browser.</p>'+(j?'<button class=go onclick="pushJob()">Auftrag '+esc(j.n)+' in Supabase speichern</button>':'')+'<hr>'+remote.map((v,i)=>'<p><button onclick="pullJob('+i+')">Laden</button> '+esc(v.nummer+' · '+v.projekt)+'</p>').join('')+'<hr><button onclick="auth=null;remote=[];this.closest(\'dialog\').close()">Abmelden</button> <button onclick="this.closest(\'dialog\').close()">Schliessen</button>'
- }catch(e){auth=null;alert(e.message);d.close()}
+ d.innerHTML='<h2>Meine Aufträge</h2><p>'+esc(auth.user.email)+'</p><p>Speichern überträgt den aktuellen Auftrag inklusive Offerte. Lokale Kopien bleiben nach dem Abmelden im Browser.</p>'+(j?'<button class=go onclick="pushJob()">Auftrag '+esc(j.n)+' in Supabase speichern</button>':'')+'<hr>'+remote.map((v,i)=>'<p><button onclick="pullJob('+i+')">Laden</button> '+esc(v.nummer+' · '+v.projekt)+'</p>').join('')+'<hr><button onclick="location.reload()">Abmelden</button> <button onclick="this.closest(\'dialog\').close()">Schliessen</button>'
+ }catch(e){alert(e.message);location.reload()}
 }
-const route=n=>'/rest/v1/lgt_maehkonzepte?nummer=eq.'+encodeURIComponent(n);
-async function pushJob(){try{let rec=remote.find(x=>x.nummer===j.n);if(rec&&rec.stand!==j.sync)throw Error('Abweichender Stand. Lokale Kopie sichern und aktuellen Auftrag laden.');
-let daten=structuredClone(j);delete daten.sync;
-let result=await api(rec?route(j.n)+'&stand=eq.'+rec.stand+'&select=stand':'/rest/v1/lgt_maehkonzepte?select=stand',rec?'PATCH':'POST',{daten,projekt:j.title,nummer:j.n,stand:crypto.randomUUID()});
-if(result.length!==1)throw Error('Stand inzwischen geändert. Bitte neu laden.');j.sync=result[0].stand;save();$('dlg').close();note('In Supabase gespeichert.')}catch(e){alert(e.message)}}
-async function pullJob(i){try{let n=remote[i].nummer;if(jobs.some(x=>x.n===n)&&!confirm('Lokale Version '+n+' durch gespeicherte Version ersetzen?'))return;
-let [row]=await api(route(n)+'&select=daten,stand');let v=row.daten;valid(v.g);v.sync=row.stand;jobs=jobs.filter(x=>x.n!==n);jobs.push(j=v);save();$('dlg').close();go(0)}catch(e){alert(e.message)}}
+async function pushJob(){
+ try{
+ const target=j,rec=remote.find(x=>x.nummer===target.n);
+ if(rec&&rec.stand!==target.sync)throw Error('Abweichender Stand. Lokale Kopie sichern und aktuellen Auftrag laden.');
+ const version=await api('/rest/v1/rpc/lgt_maeh_speichern','POST',{auftrag:target,bisher:rec?.stand||null});
+ if(typeof version!=='string')throw Error('Speichern nicht bestätigt.');
+ target.sync=version;save();$('dlg').close();note('In Supabase gespeichert.');
+ }catch(e){alert(e.message)}
+}
+async function pullJob(i){
+ try{
+ const n=remote[i].nummer;
+ if(jobs.some(x=>x.n===n)&&!confirm('Lokale Version '+n+' durch gespeicherte Version ersetzen?'))return;
+ let v=await api('/rest/v1/rpc/lgt_maeh_laden','POST',{nr:n});valid(v.g);
+ jobs=jobs.filter(x=>x.n!==n);jobs.push(j=v);save();$('dlg').close();go(0)
+ }catch(e){alert(e.message)}
+}
+function login(){
+ $('top').innerHTML='<section style="max-width:570px;margin:8vh auto;padding:38px"><h1>Mähkonzept</h1><p>Mit dem LGT-Zugang anmelden, um Aufträge zu bearbeiten und Kundendossiers zu erstellen.</p><button class=go onclick="cloud()">Anmelden</button></section>';
+ document.querySelectorAll('header button').forEach(b=>b.hidden=true);
+}
