@@ -8,7 +8,7 @@
 <script>__LIB__</script><script>__PDF__</script><script>__WORKER__</script>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fmt=n=>Math.round(n).toLocaleString('de-CH'),bytes=b=>Uint8Array.from(atob(b),x=>x.charCodeAt(0)),demo=null,offer='',ortho='__MAP__',cover='__COVER__';
-const labels=['Station / Standort','Stromanschluss','Ausführungsart der Zuleitung','Steckdosentyp und Anzahl','Vorsicherung','Distanz Steckdose – Station (m)','Untergrund / Plattenformat','Länge Stationsfläche (cm)','Breite Stationsfläche (cm)','Bauseitige Arbeiten und Zuständigkeit'];
+const labels=['Station / Standort','Stromanschluss','Ausführungsart der Zuleitung','Ausführung der Steckdosen','Vorsicherung','Distanz Steckdose – Station (m)','Untergrund / Plattenformat','Länge Stationsfläche (cm)','Breite Stationsfläche (cm)','Bauseitige Arbeiten und Zuständigkeit','Anzahl Steckdosen','Strombedarf der Station (A)'];
 const tabs=['Übersicht','Lageplan','Präsentation','Stationen','Klärungen','Dateien'];
 let j,db,jobs=[],tab=0,draw='',pts=[],timer,zoom=1,focus=null;
 const logo='__LOGO__';
@@ -26,7 +26,8 @@ function ids(list){
 function titleFor(g){return (g.length===1?'Station ':'Stationen ')+ids(g)}
 function stationRows(g){
  const rows=[]
- for(let k=1;k<labels.length;k++){
+ for(let k=1;k<=9;k++){
+  if(k===3){rows.push(...utilityRows(g));continue}
   const values=new Map()
   for(const i of g){
    const v=j.st[i][k]?.trim()
@@ -41,24 +42,84 @@ function stationRows(g){
  if(sum)rows.splice(Math.max(0,rows.findIndex(r=>r[0]===labels[9])<0?rows.length:rows.length-1),0,['Untergrund insgesamt',sum])
  return rows
 }
-function footprint(g){
- let total=0,parts=new Map(),missing=[]
- for(const i of g){
-  const [a,b]=j.st[i].slice(7,9).map(num)
-  if(!(a>0&&b>0&&Number.isFinite(a*b))){missing.push(i);continue}
-  total+=a*b;const k=a+' × '+b+' cm';parts.set(k,(parts.get(k)||0)+1)
- }
- if(!parts.size)return ''
- return (missing.length?'Teilfläche ':'')+(total/10000).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:4})+' m² ('+[...parts].map(([k,n])=>(n>1?n+' × ('+k+')':k)).join(' + ')+')'+(missing.length?' · ohne '+ids(missing):'')
+const order=[0,1,2,10,3,11,4,5,6,7,8,9]
+function formatN(n){return n.toLocaleString('de-CH',{maximumFractionDigits:6})}
+function metric(v,k){
+ const raw=String(v??'').trim().replace(k===11?/\s*a$/i:/\s*cm$/i,'').trim()
+ if(!(k===10?/^\d+$/:/^\d+(?:[.,]\d{1,6})?$/).test(raw))return null
+ const n=num(raw)
+ return Number.isFinite(n)&&n<=1e8&&(n>0||k>9)?n:null
 }
-function stationOverview(){return clusters().map(g=>'<div class=row style="padding:9px 0"><b>'+titleFor(g)+'</b><span>'+esc(footprint(g)||'')+'</span>'+(g.length>1?'<button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>').join('')}
+function invalid(i,k){const v=j.st[i][k];return [7,8,10,11].includes(k)&&!!v?.trim()&&metric(v,k)===null}
+function utilityRows(g){
+ const result=[],types=new Map(),missing=[],amps=[],noAmp=[]
+ let count=0
+ const typeOnly=[]
+ for(const i of g){
+  const s=j.st[i],n=metric(s[10],10),a=metric(s[11],11),label=s[3].trim().replace(/ip\s*(\d\d)/ig,'IP$1')
+  if(n!==null){
+   count+=n
+   if(n){
+    const type=label||(j.omit[i][3]?'ohne Angabe':'Ausführung offen')
+    let rec=types.get(type.toLowerCase())||{type,n:0,ids:[]}
+    rec.n+=n;rec.ids.push(i);types.set(type.toLowerCase(),rec)
+   }
+  }else if(!j.omit[i][10]||invalid(i,10))missing.push(ids([i])+': '+(label?label+' · ':'')+(invalid(i,10)?'Anzahl prüfen':j.omit[i][10]?'Anzahl entfällt':'Anzahl offen'))
+  if(n===null&&label&&j.omit[i][10])typeOnly.push(ids([i])+': '+label)
+  if(a!==null)amps.push(a)
+  else if(!j.omit[i][11]||invalid(i,11))noAmp.push(i)
+ }
+ let list=[...types.values()].filter(t=>t.n).map(t=>t.n+' × '+t.type+(t.ids.length===g.length?'':' ('+ids(t.ids)+')'))
+ if(list.length||missing.length||g.some(i=>metric(j.st[i][10],10)===0)){
+  const headline=count+' Steckdose'+(count===1?'':'n')
+  let value=count===0&&missing.length?'':list.length===1&&types.size===1&&!missing.length?headline+' · '+[...types.values()][0].type:headline+(list.length?'\n'+list.join('\n'):'')
+  result.push([missing.length?'Steckdosen (unvollständig)':'Steckdosen und Ausführung',[value,...missing].filter(Boolean).join('\n')])
+ }
+ if(typeOnly.length)result.push(['Ausführung der Steckdosen',typeOnly.join('\n')])
+ if(amps.length||noAmp.length){
+  const values=new Map()
+  for(const a of amps)values.set(a,(values.get(a)||0)+1)
+  const calc=amps.length>1?' ('+[...values].map(([a,n])=>(n>1?n+' × ':'')+formatN(a)+' A').join(' + ')+')':''
+  const total=amps.length?formatN(amps.reduce((n,a)=>n+a,0))+' A'+calc:''
+  result.push([noAmp.length?'Strombedarf (unvollständig)':amps.length<g.length?'Strombedarf der erfassten Stationen':'Strombedarf insgesamt',[total,noAmp.length?'Angaben prüfen: '+ids(noAmp):''].filter(Boolean).join('\n')])
+ }
+ return result
+}
+function layoutKey(g){return j.groups[g[0]]||''}
+function across(g){return j.arrangement?.[layoutKey(g)]!=='length'}
+function changeLayout(i,v){
+ const group=j.groups[i]
+ if(!group)return
+ j.arrangement[group]=v;reset(['power','charge']);save();heading();$('overview').innerHTML=stationOverview()
+}
+function footprint(g){
+ let sum=0,missing=[],length=0,width=0
+ const side=across(g)
+ for(const i of g){
+  const a=metric(j.st[i][7],7),b=metric(j.st[i][8],8)
+  if(!a||!b){missing.push(i);continue}
+  length=side?Math.max(length,a):length+a
+  width=side?width+b:Math.max(width,b)
+  sum+=a*b
+ }
+ if(!sum)return ''
+ const area=n=>(n/10000).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:4})+' m²'
+ if(missing.length)return 'Teilfläche '+area(sum)+' · ohne '+ids(missing)+' (keine Gesamtmasse)'
+ const full=length*width
+ return 'Länge '+formatN(length)+' cm × Breite '+formatN(width)+' cm · '+area(full)+(g.length>1?'\n'+g.length+' Stationen '+(side?'nebeneinander':'hintereinander')+' ohne Zwischenraum':'')+(Math.abs(full-sum)>0.000001?'\nSumme der Einzelflächen '+area(sum):'')
+}
+function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
+function stationField(i,k){
+ const attr={3:'list="socketTypes" placeholder="z. B. IP55"',10:'list="socketQty" inputmode="numeric" placeholder="z. B. 1"',11:'inputmode="decimal" placeholder="z. B. 1,5"',7:'inputmode="decimal"',8:'inputmode="decimal"'}
+ return field(labels[k],'st.'+i+'.'+k,j.st[i][k],k===9).replace('<input ','<input '+(attr[k]||'')+' ')+([7,8,10,11].includes(k)?'<small style="color:#b40000" id="err'+i+'_'+k+'" '+(invalid(i,k)?'':'hidden')+'>'+(k===10?'Ganze Anzahl ab 0 eingeben.':'Bitte gültigen Zahlenwert eingeben.')+'</small>':'')
+}
 function combine(){
  const which=[...document.querySelectorAll('.pickstation:checked')].map(x=>Number(x.value))
  if(which.length<2)return note('Mindestens zwei Stationen auswählen.')
  const id=crypto.randomUUID()
- which.forEach(i=>j.groups[i]=id);save();render()
+ which.forEach(i=>j.groups[i]=id);reset(['power','charge']);save();render()
 }
-function ungroup(i){const id=j.groups[i];j.groups=j.groups.map(v=>v===id?null:v);save();render()}
+function ungroup(i){const id=j.groups[i];j.groups=j.groups.map(v=>v===id?null:v);reset(['power','charge']);save();render()}
 function adopt(i){
  const g=clusters().find(a=>a.includes(i))
  if(!confirm('Alle Bauangaben und Auslassungen von L'+(i+1)+' für '+ids(g)+' übernehmen? Individuelle Bauangaben werden ersetzt. Namen und Positionen bleiben erhalten.'))return
@@ -82,11 +143,20 @@ function skip(i,k,checked){
  save();render()
 }
 function stationUI(){
- return '<section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen für eine gemeinsame Bauanweisung auswählen. Die Positionen im Plan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Die Fläche ist die Summe der einzelnen Grundflächen ohne Zwischenräume. Länge und Breite in cm je Station eintragen.</p></section>'+
- j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+(clusters().some(a=>a.length>1&&a.includes(i))?'<button onclick="adopt('+i+')">Bauangaben für Gruppe übernehmen</button>':'')+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div><p class=sub>«Entfällt» blendet das leere Feld im Dossier aus. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+labels.map((l,k)=>'<div>'+field(l,'st.'+i+'.'+k,s[k],k===9)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
+ return '<datalist id=socketTypes><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen für eine gemeinsame Bauanweisung auswählen. Die Positionen im Plan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse gelten für eine durchgehende rechteckige Fläche ohne Zwischenräume. Strombedarf je Station in Ampere eingeben. Die Vorsicherung bleibt separat.</p></section>'+
+ j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+(clusters().some(a=>a.length>1&&a.includes(i))?'<button onclick="adopt('+i+')">Bauangaben für Gruppe übernehmen</button>':'')+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div><p class=sub>«Entfällt» blendet das leere Feld im Dossier aus. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+order.map(k=>'<div>'+stationField(i,k)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
 }
 
 function upgrade(v){
+ v.arrangement??={}
+ for(const [i,s] of v.st.entries()){
+  if(s.length<12){
+   let old=(s[3]||'').trim(),match=old.match(/^(\d+)\s*(?:x|×|Stk\.?)\s*(.+)$/i)
+   if(match){s[3]=match[2];s[10]=match[1]}else s[10]=''
+   s[11]=''
+   if(v.omit?.[i]){v.omit[i][10]=!!v.omit[i][3];v.omit[i][11]=!!v.omit[i][4]}
+  }
+ }
  v.groups=v.st.map((_,i)=>v.groups?.[i]||null);
  v.omit=v.st.map((_,i)=>labels.map((_,k)=>!!v.omit?.[i]?.[k]));
  v.services??=[];v.pos??=v.st.map((_,i)=>stations(v.g)[i]?.geometry.coordinates||null);
@@ -94,7 +164,7 @@ function upgrade(v){
 }
 function locs(){return j.pos.map((p,i)=>p?{geometry:{coordinates:p},index:i}:null).filter(Boolean)}
 function choose(i){go(1);placing=i;render();window.scrollTo(0,0)}
-function more(i){let a=i==null?Array(10).fill(''):[...j.st[i]];a[0]='Ladestation '+(j.st.length+1);j.st.push(a);j.pos.push(null);j.omit.push(i==null?[]:[...j.omit[i]]);stSave();choose(j.st.length-1)}
+function more(i){let a=i==null?Array(12).fill(''):[...j.st[i]];a[0]='Ladestation '+(j.st.length+1);j.st.push(a);j.pos.push(null);j.omit.push(i==null?[]:[...j.omit[i]]);stSave();choose(j.st.length-1)}
 function locList(){return '<section><h2>Ladestationen</h2>'+j.st.map((a,i)=>'<div class=row><b>L'+(i+1)+' · '+esc(a[0])+'</b><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button></div><hr>').join('')+'<button onclick="more()">+ Station</button></section>'}
 function svcAdd(){j.services.push({name:'',desc:'',qty:'1',price:'',unit:'pro Jahr',tax:'inkl. MwSt.'});save();render();$('svc'+(j.services.length-1)).scrollIntoView()}
 function num(v){return Number(String(v).trim().replace(/[’' ]/g,'').replace(',','.'))}
@@ -121,7 +191,7 @@ function measure(r){let p=r.p.map(xy),s=.597164*Math.cos(r.p[0][1]*Math.PI/180);
 function quality(g){return areas(g).some(a=>a.properties.cuttingQuality==='ProSport')?'Für die ProSport-Flächen ist ein vollständiger Schnitt pro Tag geplant. Die verfügbare Mähzeit, Ladepausen und Fahrwege bestimmen, ob die Geräte dieses Ziel im Betrieb erreichen.':''}
 function questions(g){let q=[['devices','Welche Geräte übernehmen welche Flächen?'],['charge',stations(g).length+' Ladestandort(e) im Plan. Wie viele Ladestationen sind wo vorgesehen?'],['power','Sind Stromversorgung, Untergrund und Zuständigkeiten mit der Bauherrschaft abgestimmt?'],['scope','Welche Leistungen sind in der Offerte ausgeschlossen?'],['season','Ist die hinterlegte Saison von '+(g.project?.seasonDurationMonths??'–')+' Monat(en) korrekt?']];if(refs(g).length)q.push(['ref','Ist die Referenzstation verfügbar und für diesen Auftrag vorgesehen? '+refInfo(g)]);for(let [i,a] of areas(g).entries()){let p=a.properties;q.push(['path'+(p.id||i),p.name+' – Wie verläuft der Fahrweg zur Ladestation?'],['hours'+(p.id||i),p.name+' – Stehen täglich '+(p.availableHoursToCutPerDay??'–')+' Stunden für '+(p.cuttingQuality||'die Mahd')+' zur Verfügung?']);if(p.notes)q.push(['note'+(p.id||i),p.name+' – Was bedeutet die Notiz «'+p.notes+'»?'])}return q.map(([id,title])=>({id,title,a:'',ok:false,show:false}))}
 function refInfo(g){return refs(g).length&&stations(g).length?'Abstand zur ersten Ladestation ca. '+(dist(refs(g)[0].geometry.coordinates,stations(g)[0].geometry.coordinates)/1000).toFixed(2).replace('.',',')+' km.':''}
-function make(n,g,pdf,gn,pn){return {n,g,pdf,gn,pn,title:g.project?.name||'Mähkonzept',client:g.project?.customer?.companyName||'',intro:'Automatisierte Rasenpflege',machines:products(g),quality:quality(g),info:'',extra:'',names:areas(g).map(a=>a.properties.name),routes:[],st:Array.from({length:Math.max(1,stations(g).length)},(_,i)=>['Ladestation '+(i+1),...Array(9).fill('')]),q:questions(g),rev:1}}
+function make(n,g,pdf,gn,pn){return {n,g,pdf,gn,pn,title:g.project?.name||'Mähkonzept',client:g.project?.customer?.companyName||'',intro:'Automatisierte Rasenpflege',machines:products(g),quality:quality(g),info:'',extra:'',names:areas(g).map(a=>a.properties.name),routes:[],st:Array.from({length:Math.max(1,stations(g).length)},(_,i)=>['Ladestation '+(i+1),...Array(11).fill('')]),q:questions(g),rev:1}}
 function sample(){return null}
 function save(){if(!db){$('status').textContent='Nur im Speicher – bitte sichern';return}let t=db.transaction('jobs','readwrite');t.objectStore('jobs').put(j);t.oncomplete=()=>$('status').textContent='Lokal gespeichert';t.onabort=()=>alert('Speichern fehlgeschlagen. Bitte Auftrag sichern.')}
 __CLOUD__
@@ -135,14 +205,14 @@ function detect(v,t){if(/Roborock/i.test(t)&&!/Roborock/i.test(products(v.g))&&!
 async function createJob(){try{let a=$('geo').files[0],b=$('erp').files[0];if(!a||!b)throw Error('Bitte beide Dateien auswählen.');let g=JSON.parse(await a.text());valid(g);let p=await readPDF(b),n=prompt('Offertnummer prüfen',p.n||'')?.trim();if(!n)return;if(jobs.some(x=>x.n===n))throw Error('Auftrag existiert. Unter Dateien die Quelle ersetzen.');let v=make(n,g,p.b,a.name,b.name);detect(v,p.text);$('dlg').close();jobs.push(v);j=v;save();go(0)}catch(e){alert(e.message)}}
 function pick(kind){let el=document.createElement('input');el.type='file';el.accept=kind==='pdf'?'.pdf':kind==='backup'?'.lgt':'.json,.geojson';el.onchange=async()=>{try{let f=el.files[0];if(!f)return;let v=structuredClone(j);if(kind==='backup'){v=JSON.parse(await f.text());valid(v.g);if(!Number.isSafeInteger(v.rev)||!v.n||!v.pdf||!Array.isArray(v.q)||!Array.isArray(v.routes)||!Array.isArray(v.st))throw Error('Ungültige Sicherung');await PDFLib.PDFDocument.load(bytes(v.pdf));if(jobs.some(x=>x.n===v.n)&&!confirm('Auftrag '+v.n+' durch Sicherung ersetzen?'))return}
 else{if(kind==='pdf'){let p=await readPDF(f);let n=p.n||prompt('Nummer nicht erkannt. Offertnummer eingeben');if(!n)return;if(n!==j.n){if(!confirm('Neue Nummer '+n+' als eigenen Auftrag mit bisherigen Angaben anlegen?'))return;if(jobs.some(x=>x.n===n))throw Error('Nummer schon vorhanden.');v.n=n}v.pdf=p.b;v.pn=f.name;detect(v,p.text)}
-else{let g=JSON.parse(await f.text());valid(g);let old=areas(v.g);v.names=areas(g).map(a=>{let i=old.findIndex(x=>x.properties.id&&x.properties.id===a.properties.id);return i<0?a.properties.name:v.names[i]});if(v.machines===products(v.g))v.machines=products(g);if(v.quality===quality(v.g))v.quality=quality(g);let q=questions(g);for(let x of q){let prev=v.q.find(y=>y.id===x.id);if(prev){x.a=prev.a;x.show=prev.show}}v.q=q.concat(v.q.filter(x=>x.id.startsWith('custom')||x.a&&!q.some(y=>y.id===x.id)));if(confirm('Ladestandorte aus der neuen JSON übernehmen? Abbrechen behält die bisherigen Positionen.')){stations(g).forEach((a,i)=>{v.pos[i]=a.geometry.coordinates;if(!v.st[i])v.st.push(['Ladestation '+(i+1),...Array(9).fill('')])})}v.g=g;v.gn=f.name;if(v.routes.length&&!confirm('Bisherige GPS-Zeichnungen übernehmen? Abbrechen entfernt die Zeichnungen im neuen Stand.'))v.routes=[]}
+else{let g=JSON.parse(await f.text());valid(g);let old=areas(v.g);v.names=areas(g).map(a=>{let i=old.findIndex(x=>x.properties.id&&x.properties.id===a.properties.id);return i<0?a.properties.name:v.names[i]});if(v.machines===products(v.g))v.machines=products(g);if(v.quality===quality(v.g))v.quality=quality(g);let q=questions(g);for(let x of q){let prev=v.q.find(y=>y.id===x.id);if(prev){x.a=prev.a;x.show=prev.show}}v.q=q.concat(v.q.filter(x=>x.id.startsWith('custom')||x.a&&!q.some(y=>y.id===x.id)));if(confirm('Ladestandorte aus der neuen JSON übernehmen? Abbrechen behält die bisherigen Positionen.')){stations(g).forEach((a,i)=>{v.pos[i]=a.geometry.coordinates;if(!v.st[i])v.st.push(['Ladestation '+(i+1),...Array(11).fill('')])})}v.g=g;v.gn=f.name;if(v.routes.length&&!confirm('Bisherige GPS-Zeichnungen übernehmen? Abbrechen entfernt die Zeichnungen im neuen Stand.'))v.routes=[]}
 if(!confirm('Datei übernehmen? Kundentexte und Stationsangaben bleiben erhalten. Alle Bestätigungen werden zur Prüfung zurückgesetzt.'))return;v.rev++;v.q.forEach(x=>x.ok=false);v.q.unshift({id:'custom'+Date.now(),title:'Stimmen Projekt, Offerte, Geräte, Zeichnungen und Texte nach dem Austausch überein?',a:'',show:false,ok:false})}
 jobs=jobs.filter(x=>x.n!==v.n);jobs.push(j=v);save();go(0)}catch(e){alert('Import fehlgeschlagen: '+e.message)}};el.click()}
 const total=()=>areas().reduce((s,a)=>s+Number(a.properties.size),0),pending=()=>j.q.filter(x=>!x.ok).length;
 function field(label,k,v,big=false){let tag=big?'textarea':'input';return '<label>'+esc(label)+'<'+tag+' data-k="'+k+'" '+(big?'>'+esc(v)+'</textarea>':'value="'+esc(v)+'">')+'</label>'}
 function reset(ids){for(let x of j.q)if(ids.some(id=>x.id.startsWith(id)))x.ok=false}
-$('work').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let path=k.split('.'),o=j;while(path.length>1)o=o[path.shift()];o[path[0]]=e.target.value;if(k.startsWith('services.')){$('sum'+k.split('.')[1]).textContent=price(o)||'Preis offen'}else if(k.startsWith('q.')){o.ok=false;let c=e.target.closest('section').querySelector('.confirm');c.checked=false}else if(k.startsWith('st.')){let [,i,n]=k.split('.');if(e.target.value.trim())j.omit[i][n]=false;let opt=$('opt'+i+'_'+n);opt.hidden=!!e.target.value.trim();opt.firstChild.checked=j.omit[i][n];$('overview').innerHTML=stationOverview();reset(['power','charge'])}else reset(['devices']);save();heading()}
-function incomplete(){return j.pos.some(p=>!p)||j.st.some((s,i)=>labels.some((l,k)=>!s[k]?.trim()&&!j.omit[i][k]))}function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+' offene Fragen':incomplete()?'Stationsangaben offen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
+$('work').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let path=k.split('.'),o=j;while(path.length>1)o=o[path.shift()];o[path[0]]=e.target.value;if(k.startsWith('services.')){$('sum'+k.split('.')[1]).textContent=price(o)||'Preis offen'}else if(k.startsWith('q.')){o.ok=false;let c=e.target.closest('section').querySelector('.confirm');c.checked=false}else if(k.startsWith('st.')){let [,i,n]=k.split('.');if(e.target.value.trim())j.omit[i][n]=false;let opt=$('opt'+i+'_'+n);let err=$('err'+i+'_'+n);if(err)err.hidden=!invalid(+i,+n);opt.hidden=!!e.target.value.trim();opt.firstChild.checked=j.omit[i][n];$('overview').innerHTML=stationOverview();reset(['power','charge'])}else reset(['devices']);save();heading()}
+function incomplete(){return j.pos.some(p=>!p)||j.st.some((s,i)=>labels.some((l,k)=>invalid(i,k)||(!s[k]?.trim()&&!j.omit[i][k])))}function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+' offene Fragen':incomplete()?'Stationsangaben offen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
 function go(i){placing=-1;editing=-1;tab=i;draw='';pts=[];focus=null;zoom=1;render()}
 function render(){if(!j){$('top').innerHTML='<section><h1>Mähkonzept</h1>Mit «Supabase» einen Auftrag laden, mit «+ Auftrag» eine Installation und die ERP-Offerte importieren oder eine Sicherung öffnen.</section>';$('nav').innerHTML=$('work').innerHTML='';return}upgrade(j);heading();$('nav').innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'on':'')+'" onclick="go('+i+')">'+t+'</button>').join('');let body='';
 if(tab===0||tab===1){body='<div class=grid><section><div class=row><h2>Situationsplan</h2>'+(tab?'<div><button onclick="scaleMap(1.5)">+</button> <button onclick="scaleMap(1/1.5)">−</button> <button onclick="zoom=1;focus=null;map()">Gesamt</button></div>':'<button onclick="go(1)">Plan bearbeiten →</button>')+'</div><div id=map></div><div class=sub id=credit></div></section><div>';
@@ -258,11 +328,11 @@ for(const g of clusters()){
   }
   group.push(...pair)
  }
- if(rows.some(([l])=>labels.slice(1,6).some(k=>l.startsWith(k))))group.push(...para('Elektrische Angaben mit der zuständigen Elektrofachperson abstimmen.',10,reg,dark,6))
+ if(rows.some(([l])=>/^(Strom|Steckdosen|Vorsicherung|Ausführungsart|Distanz)/.test(l)))group.push(...para('Die Summe der Geräteströme dient der Planung. Die Elektrofachperson legt die Absicherung fest.',10,reg,dark,6))
  group.at(-1).h+=12;builds.push(group)
 }
 paginate('Bauanweisungen',builds)
 let orig=await PDFDocument.load(bytes(j.pdf));let matched=await brand(orig,await orig.embedJpg(bytes(logo)));if(!matched&&!confirm('Kein bekanntes ERP-Logo gefunden. Offertseiten unverändert übernehmen?'))throw Error('Export abgebrochen');for(let p of await d.copyPages(orig,orig.getPageIndices()))d.addPage(p);d.setTitle('Mähkonzept – Offerte '+j.n);return await d.save()}
-async function exportPDF(){if(!j)return openNew();if(j.services.some(s=>!s.name.trim()||!price(s)||!s.unit.trim()||!s.tax.trim())){go(2);return note('Serviceangebote bitte vollständig ausfüllen oder entfernen.')}if(draw||placing>=0)return note('Zeichnung zuerst abschliessen oder abbrechen.');try{note('Dossier wird erstellt …');$('dlg').innerHTML='<h2>Dossier wird erstellt …</h2>';$('dlg').showModal();let data=await build();download(new Blob([data],{type:'application/pdf'}),'Dossier-'+j.n+'-V'+j.rev+'.pdf');note('Dossier erstellt.')}catch(e){alert(e.message)}finally{$('dlg').close()}}
+async function exportPDF(){if(!j)return openNew();const bad=j.st.findIndex((s,i)=>[7,8,10,11].some(k=>invalid(i,k)));if(bad>=0){go(3);document.querySelector('[data-k="st.'+bad+'.'+[7,8,10,11].find(k=>invalid(bad,k))+'"]').focus();return note('Zahlenwert bei L'+(bad+1)+' prüfen.')}if(j.services.some(s=>!s.name.trim()||!price(s)||!s.unit.trim()||!s.tax.trim())){go(2);return note('Serviceangebote bitte vollständig ausfüllen oder entfernen.')}if(draw||placing>=0)return note('Zeichnung zuerst abschliessen oder abbrechen.');try{note('Dossier wird erstellt …');$('dlg').innerHTML='<h2>Dossier wird erstellt …</h2>';$('dlg').showModal();let data=await build();download(new Blob([data],{type:'application/pdf'}),'Dossier-'+j.n+'-V'+j.rev+'.pdf');note('Dossier erstellt.')}catch(e){alert(e.message)}finally{$('dlg').close()}}
 login()
 </script></html>
