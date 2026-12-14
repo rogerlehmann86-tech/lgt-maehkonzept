@@ -18,3 +18,9 @@ Danach index.html in Edge oder Chrome öffnen. Das Paket enthält keine Kundenpr
 ## Supabase
 
 schema.sql einmalig im vorgesehenen Projekt anwenden. Die Tabelle trennt die Aufträge nach Benutzerkonto. Nur Projekt-URL und veröffentlichbaren Schlüssel in cloud.js hinterlegen. Keine administrativen Schlüssel verwenden. Benutzer über Supabase Auth verwalten. Im Dialog «Supabase» lassen sich Aufträge manuell hochladen und laden. Lokale Browserdaten bleiben nach dem Abmelden erhalten. Nur auf eigenen geschützten Geräten einsetzen.
+
+## Titelbilder
+
+Die Migration titelbilder.sql ist im Werbetool-Projekt bereits angewendet. Aktive LGT-Benutzer verwalten unter «Bilder» den gemeinsamen Bestand. Die Zuordnung sucht nach Modell oder Artikelnummer und danach nach Kategorie. Bei gleicher Eignung gilt der neueste Eintrag. Die mitgelieferten Motive bleiben als Reserve. Unter «Präsentation» lässt sich mit «Automatisch» die Auswahl aktualisieren. Individuelle Bilder und Ausschnitt gehören zum Auftrag. Änderungen mit «Supabase · Laden / Speichern» sichern. Der PDF-Export verwendet eine Bildkopie. Beim Ersatz der JSON werden automatische Titelbilder neu ermittelt und Luftbilder zur Vermeidung eines falschen Standorts zurückgesetzt.
+
+Der Titelbildabruf ausserhalb des lokal vorhandenen Kartenausschnitts lädt Schweizer SWISSIMAGE-Kacheln von swisstopo. Dabei werden nur die Kachelkoordinaten angefordert. Bildquellen der zusätzlichen Motive: Robotic Mowing Australia (430X_Nera.webp) und Husqvarna (cv-240081.webp).
