@@ -1,0 +1,7 @@
+node_modules/
+.env*
+*.lgt
+*.pdf
+upload/
+assets-private/
+*.geojson
