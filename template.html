@@ -1,7 +1,7 @@
 <!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>LGT · Mähkonzept</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f4f6;color:#1b1b1e;font:15px/1.5 system-ui}header,nav,.bar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:16px 4%;background:#191a1c;color:white}header b{font-size:20px;letter-spacing:-.5px}header strong{font-style:italic;font-size:25px;color:#b4ed95;margin-right:8px}main{max-width:1260px;margin:auto;padding:25px 3%}button,select,input,textarea{font:inherit;color:inherit;border:1px solid #cbd9d2;background:white;border-radius:7px;padding:9px 12px;max-width:100%}button,select{cursor:pointer}button{font-weight:600;font-size:14px;color:#222225}button:hover{border-color:#2a8468;background:#edf9ed}.go,nav .on{background:#ca1016;color:white;border-color:transparent}.go:hover{background:#991015}header .go{background:#ffffff;color:#191a1c}header button{background:#37373a;color:white;border:none}header button:hover{background:#48484b}input,textarea{display:block;width:100%;font-weight:400;margin-top:4px}textarea{resize:vertical;min-height:85px}label{font-size:14px;font-weight:600;display:block;margin:12px 0}input[type=checkbox]{width:auto;display:inline;accent-color:#ca1016}h1,h2,h3,p{margin:0 0 12px}h1{font-size:30px;letter-spacing:-1px}h2{font-size:21px}h3{font-size:16px}small,.sub{font-size:13px;color:#535358;overflow-wrap:anywhere}header small{color:#f5f5f6}.push{margin-left:auto}nav{margin:20px 0;gap:6px}nav button{border:0;padding:11px 17px}section{background:#fff;padding:22px;border-radius:12px;border:1px solid #dfe7e2;margin-bottom:15px;min-width:0}.grid,.pair{display:grid;grid-template-columns:1.52fr 1fr;gap:18px}.pair{grid-template-columns:1fr 1fr;gap:0 20px}.tag{background:#fff0cd;padding:5px 11px;border-radius:6px;color:#84520d;font-size:13px}.ok{color:#17634d;background:#def3df}hr{border:0;border-top:1px solid #e0e7e3;margin:16px 0}.map{display:block;width:100%;border-radius:8px;background:#edf2ed;margin:12px 0;cursor:crosshair}.row{justify-content:space-between}.warn{font-size:14px;padding:13px;background:#fff6dc;border-left:3px solid #f2b442;margin:12px 0}.big{font-size:33px;letter-spacing:-1px;font-weight:700}dialog{border:none;border-radius:12px;width:min(520px,94vw);color:inherit;padding:26px}dialog::backdrop{background:#10292599}a{color:#14634d}button:disabled{opacity:.55}#msg{position:fixed;bottom:18px;left:5%;background:#173d34;color:white;padding:12px;border-radius:8px;z-index:8}#msg:empty{display:none}@media(max-width:800px){.grid,.pair{display:block}section{padding:14px}header{gap:6px}header small{display:none}h1{font-size:24px}nav button{padding:8px}select{max-width:70vw}}
-</style>
+[hidden]{display:none!important}</style>
 <header><img alt="LGT" style="background:white;padding:6px;width:160px" src="data:image/jpeg;base64,__LOGO__"><b>Mähkonzept</b><small id=status></small><div class=push></div><button onclick="cloud()">Supabase · Laden / Speichern</button><button onclick="openNew()">+ Auftrag</button><button onclick="pick('backup')">Öffnen</button><button onclick="backup()">Sichern</button><button class=go onclick="exportPDF()">Dossier erstellen ↓</button></header>
 <main><div id=top></div><nav id=nav></nav><div id=work></div><div class=sub>LGT · Lehmann Gerätetechnik GmbH &nbsp; | &nbsp; Änderungen bleiben zunächst im Browser. Über «Supabase» online speichern. Über «Sichern» eine Auftragskopie inklusive Offerte herunterladen. Vertrauliche Kundendaten.</div></main>
 <dialog id=dlg></dialog><div id=msg></div>
@@ -13,13 +13,88 @@ const tabs=['Übersicht','Lageplan','Präsentation','Stationen','Klärungen','Da
 let j,db,jobs=[],tab=0,draw='',pts=[],timer,zoom=1,focus=null;
 const logo='__LOGO__';
 let placing=-1;
+function clusters(){
+ const m=new Map()
+ j.st.forEach((s,i)=>{const key=j.groups[i]||i;if(!m.has(key))m.set(key,[]);m.get(key).push(i)})
+ return [...m.values()]
+}
+function ids(list){
+ let ranges=[]
+ for(const i of list){let prev=ranges.at(-1);if(prev&&prev[1]+1===i)prev[1]=i;else ranges.push([i,i])}
+ return ranges.map(([a,b])=>'L'+(a+1)+(a===b?'':'–L'+(b+1))).join(', ')
+}
+function titleFor(g){return (g.length===1?'Station ':'Stationen ')+ids(g)}
+function stationRows(g){
+ const rows=[]
+ for(let k=1;k<labels.length;k++){
+  const values=new Map()
+  for(const i of g){
+   const v=j.st[i][k]?.trim()
+   if(!v&&j.omit[i][k])continue
+   const key=v||'Offen'
+   if(!values.has(key))values.set(key,[])
+   values.get(key).push(i)
+  }
+  if(values.size)rows.push([labels[k]+(g.length>1&&[4,7,8].includes(k)?' je Station':''),[...values].map(([v,a])=>(a.length===g.length?'':ids(a)+': ')+v).join('\n')])
+ }
+ const sum=footprint(g)
+ if(sum)rows.splice(Math.max(0,rows.findIndex(r=>r[0]===labels[9])<0?rows.length:rows.length-1),0,['Untergrund insgesamt',sum])
+ return rows
+}
+function footprint(g){
+ let total=0,parts=new Map(),missing=[]
+ for(const i of g){
+  const [a,b]=j.st[i].slice(7,9).map(num)
+  if(!(a>0&&b>0&&Number.isFinite(a*b))){missing.push(i);continue}
+  total+=a*b;const k=a+' × '+b+' cm';parts.set(k,(parts.get(k)||0)+1)
+ }
+ if(!parts.size)return ''
+ return (missing.length?'Teilfläche ':'')+(total/10000).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:4})+' m² ('+[...parts].map(([k,n])=>(n>1?n+' × ('+k+')':k)).join(' + ')+')'+(missing.length?' · ohne '+ids(missing):'')
+}
+function stationOverview(){return clusters().map(g=>'<div class=row style="padding:9px 0"><b>'+titleFor(g)+'</b><span>'+esc(footprint(g)||'')+'</span>'+(g.length>1?'<button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>').join('')}
+function combine(){
+ const which=[...document.querySelectorAll('.pickstation:checked')].map(x=>Number(x.value))
+ if(which.length<2)return note('Mindestens zwei Stationen auswählen.')
+ const id=crypto.randomUUID()
+ which.forEach(i=>j.groups[i]=id);save();render()
+}
+function ungroup(i){const id=j.groups[i];j.groups=j.groups.map(v=>v===id?null:v);save();render()}
+function adopt(i){
+ const g=clusters().find(a=>a.includes(i))
+ if(!confirm('Alle Bauangaben und Auslassungen von L'+(i+1)+' für '+ids(g)+' übernehmen? Individuelle Bauangaben werden ersetzt. Namen und Positionen bleiben erhalten.'))return
+ for(const n of g){j.st[n]=[j.st[n][0],...j.st[i].slice(1)];j.omit[n]=[j.omit[n][0],...j.omit[i].slice(1)]}
+ reset(['power','charge']);save();render()
+}
+function same(i){
+ const id=j.groups[i]||crypto.randomUUID()
+ j.groups[i]=id;j.groups.push(id)
+ j.st.push(['Ladestation '+(j.st.length+1),...j.st[i].slice(1)])
+ j.pos.push(j.pos[i]?.slice()||null);j.omit.push([...j.omit[i]]);stSave()
+}
+function removeSt(i){
+ if(!confirm('Station '+(i+1)+' entfernen?'))return
+ for(const a of [j.st,j.pos,j.omit,j.groups])a.splice(i,1)
+ stSave()
+}
+function skip(i,k,checked){
+ if(k<0){labels.forEach((_,n)=>{if(!j.st[i][n]?.trim())j.omit[i][n]=checked})}
+ else j.omit[i][k]=checked
+ save();render()
+}
+function stationUI(){
+ return '<section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen für eine gemeinsame Bauanweisung auswählen. Die Positionen im Plan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Die Fläche ist die Summe der einzelnen Grundflächen ohne Zwischenräume. Länge und Breite in cm je Station eintragen.</p></section>'+
+ j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+(clusters().some(a=>a.length>1&&a.includes(i))?'<button onclick="adopt('+i+')">Bauangaben für Gruppe übernehmen</button>':'')+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div><p class=sub>«Entfällt» blendet das leere Feld im Dossier aus. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+labels.map((l,k)=>'<div>'+field(l,'st.'+i+'.'+k,s[k],k===9)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
+}
+
 function upgrade(v){
+ v.groups=v.st.map((_,i)=>v.groups?.[i]||null);
+ v.omit=v.st.map((_,i)=>labels.map((_,k)=>!!v.omit?.[i]?.[k]));
  v.services??=[];v.pos??=v.st.map((_,i)=>stations(v.g)[i]?.geometry.coordinates||null);
  while(v.pos.length<v.st.length)v.pos.push(null);
 }
 function locs(){return j.pos.map((p,i)=>p?{geometry:{coordinates:p},index:i}:null).filter(Boolean)}
 function choose(i){go(1);placing=i;render();window.scrollTo(0,0)}
-function more(i){let a=i==null?Array(10).fill(''):[...j.st[i]];a[0]='Ladestation '+(j.st.length+1);j.st.push(a);j.pos.push(null);stSave();choose(j.st.length-1)}
+function more(i){let a=i==null?Array(10).fill(''):[...j.st[i]];a[0]='Ladestation '+(j.st.length+1);j.st.push(a);j.pos.push(null);j.omit.push(i==null?[]:[...j.omit[i]]);stSave();choose(j.st.length-1)}
 function locList(){return '<section><h2>Ladestationen</h2>'+j.st.map((a,i)=>'<div class=row><b>L'+(i+1)+' · '+esc(a[0])+'</b><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button></div><hr>').join('')+'<button onclick="more()">+ Station</button></section>'}
 function svcAdd(){j.services.push({name:'',desc:'',qty:'1',price:'',unit:'pro Jahr',tax:'inkl. MwSt.'});save();render();$('svc'+(j.services.length-1)).scrollIntoView()}
 function num(v){return Number(String(v).trim().replace(/[’' ]/g,'').replace(',','.'))}
@@ -66,15 +141,15 @@ jobs=jobs.filter(x=>x.n!==v.n);jobs.push(j=v);save();go(0)}catch(e){alert('Impor
 const total=()=>areas().reduce((s,a)=>s+Number(a.properties.size),0),pending=()=>j.q.filter(x=>!x.ok).length;
 function field(label,k,v,big=false){let tag=big?'textarea':'input';return '<label>'+esc(label)+'<'+tag+' data-k="'+k+'" '+(big?'>'+esc(v)+'</textarea>':'value="'+esc(v)+'">')+'</label>'}
 function reset(ids){for(let x of j.q)if(ids.some(id=>x.id.startsWith(id)))x.ok=false}
-$('work').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let path=k.split('.'),o=j;while(path.length>1)o=o[path.shift()];o[path[0]]=e.target.value;if(k.startsWith('services.')){$('sum'+k.split('.')[1]).textContent=price(o)||'Preis offen'}else if(k.startsWith('q.')){o.ok=false;let c=e.target.closest('section').querySelector('.confirm');c.checked=false}else if(k.startsWith('st.'))reset(['power','charge']);else reset(['devices']);save();heading()}
-function incomplete(){return j.pos.some(p=>!p)||j.st.some(s=>labels.some((l,i)=>!s[i]?.trim()))}function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+' offene Fragen':incomplete()?'Stationsangaben offen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
+$('work').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let path=k.split('.'),o=j;while(path.length>1)o=o[path.shift()];o[path[0]]=e.target.value;if(k.startsWith('services.')){$('sum'+k.split('.')[1]).textContent=price(o)||'Preis offen'}else if(k.startsWith('q.')){o.ok=false;let c=e.target.closest('section').querySelector('.confirm');c.checked=false}else if(k.startsWith('st.')){let [,i,n]=k.split('.');if(e.target.value.trim())j.omit[i][n]=false;let opt=$('opt'+i+'_'+n);opt.hidden=!!e.target.value.trim();opt.firstChild.checked=j.omit[i][n];$('overview').innerHTML=stationOverview();reset(['power','charge'])}else reset(['devices']);save();heading()}
+function incomplete(){return j.pos.some(p=>!p)||j.st.some((s,i)=>labels.some((l,k)=>!s[k]?.trim()&&!j.omit[i][k]))}function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+' offene Fragen':incomplete()?'Stationsangaben offen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
 function go(i){placing=-1;editing=-1;tab=i;draw='';pts=[];focus=null;zoom=1;render()}
 function render(){if(!j){$('top').innerHTML='<section><h1>Mähkonzept</h1>Mit «Supabase» einen Auftrag laden, mit «+ Auftrag» eine Installation und die ERP-Offerte importieren oder eine Sicherung öffnen.</section>';$('nav').innerHTML=$('work').innerHTML='';return}upgrade(j);heading();$('nav').innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'on':'')+'" onclick="go('+i+')">'+t+'</button>').join('');let body='';
 if(tab===0||tab===1){body='<div class=grid><section><div class=row><h2>Situationsplan</h2>'+(tab?'<div><button onclick="scaleMap(1.5)">+</button> <button onclick="scaleMap(1/1.5)">−</button> <button onclick="zoom=1;focus=null;map()">Gesamt</button></div>':'<button onclick="go(1)">Plan bearbeiten →</button>')+'</div><div id=map></div><div class=sub id=credit></div></section><div>';
 if(!tab)body+='<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div><div class=big>'+fmt(total())+' m²</div><p class=sub>Mähfläche gemäss Installation</p>'+areas().map((a,i)=>'<div class=row><b>'+esc(j.names[i])+'</b><span>'+fmt(a.properties.size)+' m²</span></div><div class=sub>'+esc(a.properties.cuttingQuality)+' · '+esc(a.properties.availableHoursToCutPerDay)+' h pro Tag</div><hr>').join('')+'<h3>Geräte gemäss JSON</h3>'+esc(products(j.g))+'<p class=sub>'+esc(refInfo(j.g))+'</p></section><section><h3>Nächste Klärungen</h3>'+j.q.filter(x=>!x.ok).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>';
 else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else body+=locList()+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Zusatzfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+esc(r.name)+'</b>'+measure(r)+'</div><button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Orange Zusatzflächen. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>';body+='</div></div>'}
 if(tab===2)body='<div class=pair><section><h2>Titelseite</h2>'+['title','client','intro'].map((k,i)=>field(['Projekt','Auftraggeber','Untertitel'][i],k,j[k],i===2)).join('')+'<hr><h3>Flächenbezeichnungen</h3>'+areas().map((a,i)=>field(a.properties.name,'names.'+i,j.names[i])).join('')+'</section><section><h2>Kundentexte</h2>'+['machines','quality','info','extra'].map((k,i)=>field(['Geräte und Aufteilung','Schnittqualität und Mähziel','Weitere Informationen','Leistungsabgrenzung'][i],k,j[k],true)).join('')+'<p class=sub>ProSport ist der Wert im Export. Der vollständige tägliche Schnitt ist als Planungsziel formuliert. <a target=_blank href="https://www.husqvarna.com/ch-de/maehroboter/automower-580epos/">Husqvarna 580 EPOS</a></p></section></div>';
-if(tab===2)body+=svcUI();if(tab===3)body='<div class=warn>Die Bauherrschaft erhält diese Angaben im Dossier. Elektrische Angaben mit der Elektrofachperson festlegen. Leere Felder erscheinen als «Offen».</div>'+j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div><button onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button> <button onclick="more('+i+')">Kopieren</button> '+(j.st.length>1?'<button onclick="if(confirm(\'Station entfernen?\')){j.st.splice('+i+',1);j.pos.splice('+i+',1);stSave()}">Entfernen</button>':'')+'</div></div><div class=pair>'+labels.map((l,k)=>field(l,'st.'+i+'.'+k,s[k],k===9)).join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>';
+if(tab===2)body+=svcUI();if(tab===3)body=stationUI();
 if(tab===4)body='<p>Antworten bleiben intern, bis du «Im Dossier anzeigen» wählst. Nur bestätigte Antworten erscheinen im Kundendokument.</p><div class=pair>'+j.q.map((x,i)=>'<section>'+field('Frage '+(i+1),'q.'+i+'.title',x.title,true)+field('Antwort','q.'+i+'.a',x.a,true)+'<div class=row><label><input type=checkbox class=confirm '+(x.ok?'checked':'')+' onchange="checkQ('+i+',this)"> Bestätigt</label><label><input type=checkbox '+(x.show?'checked':'')+' onchange="j.q['+i+'].show=this.checked;save()"> Im Dossier anzeigen</label></div></section>').join('')+'</div><button onclick="j.q.push({id:\'custom\'+Date.now(),title:\'\',a:\'\',ok:false,show:false});save();render();window.scrollTo(0,document.body.scrollHeight)">+ Frage hinzufügen</button>';
 if(tab===5)body='<section><h2>Quelldateien für '+esc(j.n)+'</h2><p>Vor einem Austausch kannst du den aktuellen Stand als eigenständige Auftragskopie sichern.</p><button onclick="backup()">Version '+esc(j.rev)+' sichern</button><hr>'+['json','pdf'].map((k,i)=>'<div class=row><div>'+esc(i?j.pn:j.gn)+'</div><button onclick="pick(\''+k+'\')">'+k.toUpperCase()+' ersetzen</button></div><hr>').join('')+'<button onclick="download(new Blob([bytes(j.pdf)],{type:\'application/pdf\'}),\'Offerte-\'+j.n+\'.pdf\')">Originalofferte herunterladen</button></section>';
 $('work').innerHTML=body;if(tab<=1)map()}
@@ -90,11 +165,12 @@ function svg(print=false){
 let points=areas().flatMap(a=>a.geometry.coordinates.flat()).concat(locs().map(a=>a.geometry.coordinates),j.routes.flatMap(r=>r.p)).map(xy),xs=points.map(a=>a[0]),ys=points.map(a=>a[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,S=Math.max(w,h,15)*1.24/(print?1:zoom),[X,Y]=(!print&&focus)||[x+w/2,y+h/2],u=X-S/2,v=Y-S/2,photo=!!ortho&&u>=-100&&v>=-100&&u+S<=1380&&v+S<=1380;
 let pt=p=>{let [a,b]=xy(p);return [(a-u)*900/S,(b-v)*900/S]},line=p=>p.map(pt).join(' '),s='<svg class="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900" style="height:auto"><rect width="900" height="900" fill="#e0ebe6"/>';
 if(photo)s+='<image x="'+(-u*900/S)+'" y="'+(-v*900/S)+'" width="'+(1280*900/S)+'" height="'+(1280*900/S)+'" href="data:image/jpeg;base64,'+ortho+'"/>';
-function marker(p,t,c){let [a,b]=pt(p);return '<circle cx="'+a+'" cy="'+b+'" r="21" fill="'+c+'" stroke="white" stroke-width="3"/><text x="'+a+'" y="'+(b+8)+'" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="22" fill="white">'+esc(t)+'</text>'}
+function marker(p,t,c){let [a,b]=pt(p);return '<rect x="'+(a-Math.max(21,String(t).length*6.7+7))+'" y="'+(b-21)+'" width="'+Math.max(42,String(t).length*13.4+14)+'" height="42" rx="21" fill="'+c+'" stroke="white" stroke-width="3"/><text x="'+a+'" y="'+(b+8)+'" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="22" fill="white">'+esc(t)+'</text>'}
 function center(p){return [0,1].map(i=>p.reduce((n,q)=>n+q[i],0)/p.length)}
 areas().forEach((a,i)=>{let p=a.geometry.coordinates;s+='<path d="'+p.map(z=>'M'+line(z)+' Z').join(' ')+'" fill-rule="evenodd" fill="#39d88d" fill-opacity=".26" stroke="'+(photo?'#8cffbf':'#107358')+'" stroke-width="4"/>'+marker(center(p[0].slice(0,-1)),i+1,'#0b5949')});
 for(let [i,r] of [...j.routes,...(!print&&draw?[{type:draw,p:pts}]:[])].entries()){if(!print&&draw&&editing===i)continue;let l=r.type==='line';s+='<'+(l?'polyline':'polygon')+' points="'+line(r.p)+'" stroke="'+(l?'#ffdb33':'#ff823b')+'" stroke-width="6" fill="'+(l?'none':'#ff823b')+'" fill-opacity=".35"/>';if(i===j.routes.length)for(let p of pts){let [a,b]=pt(p);s+='<circle cx="'+a+'" cy="'+b+'" fill="white" r="6"/>'}else s+=marker(l?r.p[Math.floor(r.p.length/2)]:center(r.p),'Z'+(i+1),'#99400e')}
-locs().forEach((a,i)=>s+=marker(a.geometry.coordinates,'L'+(a.index+1),'#134baa'));
+const pins=new Map;for(const a of locs()){let pin=a.geometry.coordinates.join(',');if(!pins.has(pin))pins.set(pin,[]);pins.get(pin).push(a.index)}
+for(const list of pins.values())s+=marker(j.pos[list[0]],ids(list),'#134baa');
 s+='<text x="22" y="40" font-family="Arial" fill="'+(photo?'white':'#12332c')+'" font-size="24">N ↑</text></svg>';if(!print)view={u,v,S};return {s,photo}}
 function snap(i){pts.push(locs()[i].geometry.coordinates.slice());map()}function map(){let {s,photo}=svg();$('map').innerHTML=s;$('credit').textContent=(photo?'Luftbild © swisstopo · ':'Schematischer GPS-Plan · ')+'L = Ladestation · Zahlen = Mähflächen · Z = Zeichnungen';if(tab!==1)return;if(placing>=0){$('map').firstChild.onclick=e=>{let b=e.currentTarget.getBoundingClientRect();j.pos[placing]=gps([view.u+(e.clientX-b.left)*view.S/b.width,view.v+(e.clientY-b.top)*view.S/b.height]);placing=-1;stSave();note('Position gespeichert. Fahrwege bitte prüfen.')};return}
 $('controls').innerHTML=draw?(draw==='line'&&!pts.length?locs().map((a,i)=>'<button onclick="snap('+i+')">Start bei L'+(a.index+1)+'</button>').join(''):'')+'<p>'+pts.length+' Punkte · '+(draw==='line'?'Fahrweg':'Fläche')+'</p><div class=bar><button onclick="pts.pop();map()">Zurück</button><button class=go onclick="finish()">Abschliessen</button><button onclick="startCancel()">Abbrechen</button></div>':'';
@@ -115,13 +191,77 @@ pg=d.addPage([595,842]);count++;rect(0,0,595,842,dark);pg.drawImage(await d.embe
 y=658;for(let [i,t] of [j.title,j.intro,j.client].entries()){let size=i?z*.55:z;for(let l of lines(t,size,i?reg:bold,513)){if(y<415)page('Projekt');text(l,38,y,size,i?reg:bold,count>1?dark:white);y-=size*1.24}y-=15}
 if(count===1)text('Symbolbild: Garten Hohmann',422,14,9,reg,white);
 page('Situationsplan');let {s,photo}=svg(true);let im=new Image;im.src=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}));await im.decode();let cv=document.createElement('canvas');cv.width=cv.height=1700;cv.getContext('2d').drawImage(im,0,0,1700,1700);URL.revokeObjectURL(im.src);pg.drawImage(await d.embedJpg(cv.toDataURL('image/jpeg',.92)),{x:47,y:207,width:500,height:500});y=191;body((photo?'Luftbild © swisstopo':'GPS-Plan')+'   /   Grün: Mähflächen    Blau: Ladestationen    Gelb: Fahrwege    Orange: Zusatzflächen',9);body(fmt(total())+' m² Mähfläche gemäss Planung',15,bold,green);
-for(let [i,a] of areas().entries())body((i+1)+'   '+j.names[i]+'     /     '+fmt(a.properties.size)+' m²     /     '+(a.properties.cuttingQuality||'–')+'     /     '+(a.properties.availableHoursToCutPerDay??'–')+' h pro Tag',11);
-for(let [i,r] of j.routes.entries())body('Z'+(i+1)+'   '+r.name+'     /     ca. '+measure(r),11);
-for(let [i,st] of j.st.entries())body('L'+(i+1)+'   '+st[0]+(j.pos[i]?'':' – Standort offen'),10);
-page('Mähkonzept');block('Geräte und Einsatzbereiche',j.machines);block('Schnittqualität und Mähziel',j.quality);block('Weitere Informationen',j.info);block('Leistungsumfang der Offerte',j.extra);if(refs().length)block('EPOS-Referenzstation',refs().map(r=>r.geometry.coordinates.slice(0,2).reverse().map(x=>x.toFixed(6)).join(', ')).join('\n')+'\n'+refInfo(j.g));for(let q of j.q.filter(q=>q.ok&&q.show))block(q.title,q.a);
-if(j.services.length){page('Optionale Serviceangebote');body('Diese Leistungen sind separat buchbar. Die angegebenen Preise sind im Total der Offerte '+j.n+' nicht enthalten.',13);y-=18;
-for(let s of j.services){room(118);body(s.name,16,bold,green);body(price(s)+' '+s.unit+'   /   '+s.tax,14,bold);body(s.qty+' × CHF '+num(s.price).toFixed(2),11);body(s.desc);y-=19}}
-for(let [i,s] of j.st.entries()){page('Bauseitige Vorbereitung   /   '+(i+1));for(let [k,l] of labels.entries()){room(50);body(l,10,bold,green);body(s[k]?.trim()||'Offen',13);y-=6}body('Elektrische Angaben sind mit der zuständigen Elektrofachperson abzustimmen. Offene Punkte sind vor der Ausführung zu klären.',11)}
+// Measure each paragraph before placing whole blocks. Balance neighbouring pages.
+function para(t,z=12,f=reg,c=dark,gap=5){
+ return !t?[]:lines(t,z,f,510).map((l,i,a)=>({l,z,f,c,h:z*1.35+(i===a.length-1?gap:0)}))
+}
+function height(a){return a.reduce((n,r)=>n+r.h,0)}
+function paginate(title,blocks){
+ const cap=630,items=[]
+ for(const rows of blocks.filter(b=>b.length)){
+  if(height(rows)<=cap&&!(title.startsWith('Planpositionen')&&height(rows)>260)){items.push(rows);continue}
+  if(title.startsWith('Planpositionen')&&rows.length>=7){
+   const chunkCount=Math.ceil(rows.length/6)
+   for(let k=0;k<chunkCount;k++)items.push(rows.slice(Math.round(k*rows.length/chunkCount),Math.round((k+1)*rows.length/chunkCount)))
+   continue
+  }
+  let piece=[],limit=height(rows)/Math.ceil(height(rows)/(cap-45))
+  for(let r of rows){
+   if(piece.length&&height(piece)+r.h>Math.min(limit+12,cap)){items.push(piece);piece=[]}
+   piece.push(r)
+  }
+  if(piece.length)items.push(piece)
+ }
+ const best=[0],prev=[0]
+ for(let end=1;end<=items.length;end++){
+  let h=0;best[end]=Infinity
+  for(let start=end-1;start>=0;start--){
+   h+=height(items[start]);if(h>cap)break
+   const cost=best[start]+1000000+(cap-h)**2
+   if(cost<best[end]){best[end]=cost;prev[end]=start}
+  }
+ }
+ const pages=[]
+ for(let e=items.length;e>0;e=prev[e])pages.unshift(items.slice(prev[e],e))
+ pages.forEach((list,i)=>{
+  page(title+(pages.length>1?'   '+(i+1)+' / '+pages.length:''))
+  for(const row of list.flat()){text(row.l,40,y,row.z,row.f,row.c);y-=row.h}
+ })
+}
+const details=[]
+function detail(t,v){if(v?.trim())details.push([...para(t,15,bold,green),...para(v,12,reg,dark,14)])}
+detail('Mähflächen',areas().map((a,i)=>(i+1)+'   '+j.names[i]+'   /   '+fmt(a.properties.size)+' m²   /   '+(a.properties.cuttingQuality||'–')+'   /   '+(a.properties.availableHoursToCutPerDay??'–')+' h pro Tag').join('\n'))
+detail('Ladestationen',clusters().map(g=>ids(g)+'   '+g.map(i=>j.st[i][0]?.trim()||(!j.omit[i][0]?'Offen':'')).filter(Boolean).join(', ')+(g.some(i=>!j.pos[i])?'   /   Standort offen':'')).join('\n'))
+detail('Fahrwege und Zusatzflächen',j.routes.map((r,i)=>'Z'+(i+1)+'   '+r.name+'   /   ca. '+measure(r)).join('\n'))
+if(refs().length)detail('EPOS-Referenzstation',refs().map(r=>r.geometry.coordinates.slice(0,2).reverse().map(x=>x.toFixed(6)).join(', ')).join('\n')+'\n'+refInfo(j.g))
+detail('Geräte und Einsatzbereiche',j.machines)
+detail('Schnittqualität und Mähziel',j.quality)
+detail('Weitere Informationen',j.info)
+detail('Leistungsumfang der Offerte',j.extra)
+for(let q of j.q.filter(q=>q.ok&&q.show))detail(q.title,q.a)
+paginate('Planpositionen und Mähkonzept',details)
+if(j.services.length){
+ const services=j.services.map(s=>[...para(s.name,16,bold,green),...para(price(s)+' '+s.unit+'   /   '+s.tax,14,bold),...para(s.qty+' × CHF '+num(s.price).toFixed(2),11),...para(s.desc)])
+ for(const a of services)a.at(-1).h+=16
+ services[0].unshift(...para('Diese Leistungen sind separat buchbar. Die Preise sind im Total der Offerte '+j.n+' nicht enthalten.',13,reg,dark,21))
+ paginate('Optionale Serviceangebote',services)
+}
+const builds=[]
+for(const g of clusters()){
+ const rows=stationRows(g)
+ if(!rows.length)continue
+ let group=[...para(titleFor(g),17,bold,green,10)]
+ for(const [l,v] of rows){
+  let pair=[...para(l,10,bold,green,3),...para(v,12,reg,dark,10)]
+  if(height(group)+height(pair)>585&&group.length>1){
+   builds.push(group);group=para(titleFor(g)+' (Fortsetzung)',16,bold,green,10)
+  }
+  group.push(...pair)
+ }
+ if(rows.some(([l])=>labels.slice(1,6).some(k=>l.startsWith(k))))group.push(...para('Elektrische Angaben mit der zuständigen Elektrofachperson abstimmen.',10,reg,dark,6))
+ group.at(-1).h+=12;builds.push(group)
+}
+paginate('Bauanweisungen',builds)
 let orig=await PDFDocument.load(bytes(j.pdf));let matched=await brand(orig,await orig.embedJpg(bytes(logo)));if(!matched&&!confirm('Kein bekanntes ERP-Logo gefunden. Offertseiten unverändert übernehmen?'))throw Error('Export abgebrochen');for(let p of await d.copyPages(orig,orig.getPageIndices()))d.addPage(p);d.setTitle('Mähkonzept – Offerte '+j.n);return await d.save()}
 async function exportPDF(){if(!j)return openNew();if(j.services.some(s=>!s.name.trim()||!price(s)||!s.unit.trim()||!s.tax.trim())){go(2);return note('Serviceangebote bitte vollständig ausfüllen oder entfernen.')}if(draw||placing>=0)return note('Zeichnung zuerst abschliessen oder abbrechen.');try{note('Dossier wird erstellt …');$('dlg').innerHTML='<h2>Dossier wird erstellt …</h2>';$('dlg').showModal();let data=await build();download(new Blob([data],{type:'application/pdf'}),'Dossier-'+j.n+'-V'+j.rev+'.pdf');note('Dossier erstellt.')}catch(e){alert(e.message)}finally{$('dlg').close()}}
 login()
