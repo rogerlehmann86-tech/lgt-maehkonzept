@@ -631,12 +631,47 @@ function previousPath(a,i){
  const prior=p&&j.retiredAnswers.find(x=>x.id==='path'+(p.id||i)&&x.a?.trim())
  return prior?'<p class=sub>Bisherige Angabe · '+esc(prior.a)+'</p>':''
 }
-function routeChoices(){
- const paths=j.routes.filter(r=>r.type==='line')
- return '<section><h2>Fahrweg zur Ladestation</h2><p class=sub>Pro Arbeitsfläche einen gezeichneten Fahrweg wählen oder die direkte Zufahrt bestätigen.</p>'+lawns().map((a,i)=>{
-  const value=j.travel[a.key]
-  return '<label>'+a.num+' · '+esc(a.name)+'<select style="display:block;width:100%;margin-top:4px" class="'+(value?'':'needs-entry')+'" onchange="setTravel('+i+',this.value)"><option value="">Fahrweg prüfen</option><option value="direct" '+(value==='direct'?'selected':'')+'>Direkt erreichbar</option>'+paths.map((r,n)=>'<option value="'+n+'" '+(value===r.pathKey?'selected':'')+'>'+routeLabel(r)+' · '+esc(r.name)+'</option>').join('')+'</select></label>'+previousPath(a,i)
- }).join('')+'</section>'
+// 1 = interior, 0 = boundary, -1 = exterior. Works with open and closed rings.
+function pointInRing([x,y],ring){
+ if(!ring||ring.length<3)return -1
+ let inside=false
+ for(let i=0,k=ring.length-1;i<ring.length;k=i++){
+  const [ax,ay]=ring[k],[bx,by]=ring[i],dx=bx-ax,dy=by-ay
+  const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)))
+  if(Math.hypot(x-ax-t*dx,y-ay-t*dy)<1e-10)return 0
+  if((ay>y)!==(by>y)&&x<ax+(y-ay)*dx/dy)inside=!inside
+ }
+ return inside?1:-1
+}
+function routeAccess(){
+ const fields=lawns(),polygons=areas(),paths=j.routes.filter(r=>r.type==='line')
+ const targets=fields.map((a,i)=>({a,i,rings:a.route?[a.route.p]:a.manual?[]:polygons[i]?.geometry.coordinates||[],manual:j.travel[a.key],links:[]}))
+ const links=new Map()
+ const nearStation=p=>j.pos.some(st=>st&&dist(st,p)<=1)
+ for(const r of paths){
+  if(!r.p||r.p.length<2)continue
+  const first=r.p[0],last=r.p.at(-1),start=nearStation(first),end=nearStation(last)
+  // A path joining two stations has no unambiguous lawn endpoint.
+  if(start===end)continue
+  const point=start?last:first
+  const hits=targets.filter(({rings})=>rings.length&&pointInRing(point,rings[0])>=0&&!rings.slice(1).some(hole=>pointInRing(point,hole)>=0))
+  if(hits.length!==1)continue
+  hits[0].links.push(r)
+  links.set(r,hits[0].a)
+ }
+ return {paths,links,missing:targets.filter(t=>!t.manual&&!t.links.length),manual:targets.filter(t=>t.manual)}
+}
+function routeChoices(access=routeAccess()){
+ const {paths,missing,manual}=access
+ function select({a,i,manual:value}){
+  return '<label>'+a.num+' · '+esc(a.name)+'<select style="display:block;width:100%;margin-top:4px" class="'+(value?'':'needs-entry')+'" onchange="setTravel('+i+',this.value)"><option value="">'+(value?'Manuelle Auswahl aufheben':'Fahrweg prüfen')+'</option><option value="direct" '+(value==='direct'?'selected':'')+'>Direkt erreichbar</option>'+paths.map((r,n)=>'<option value="'+n+'" '+(value===r.pathKey?'selected':'')+'>'+routeLabel(r)+' · '+esc(r.name)+'</option>').join('')+'</select></label>'+previousPath(a,i)
+ }
+ return (missing.length?'<section><h2>Offene Fahrwege</h2><p class=sub>Zeichne einen Weg von der Ladestation in die Fläche, wähle einen bestehenden Weg oder bestätige die direkte Zufahrt.</p>'+missing.map(select).join('')+'</section>':'')+
+ (manual.length?'<section><details><summary>Manuelle Zuordnungen bearbeiten ('+manual.length+')</summary>'+manual.map(select).join('')+'</details></section>':'')
+}
+function pathTarget(access,r){
+ const a=access.links.get(r)
+ return a?'<div class=sub>Erkanntes Ziel · '+a.num+' · '+esc(a.name)+'</div>':''
 }
 function setTravel(i,value){
  const key=lawns()[i].key
@@ -654,7 +689,7 @@ function assignmentIssues(){
  if(j.fleet.some(u=>!u.lawns.length))issues.push([6,'Geräte ohne Arbeitsfläche'])
  if(j.fleet.some(u=>u.station==null&&!u.noStation)||j.st.some((_,i)=>stationUnlinked(i)))issues.push([3,'Stationszuordnung prüfen'])
  if(j.st.some((_,i)=>!j.pos[i]))issues.push([1,'Standorte fehlen'])
- if(lawns().some(a=>!j.travel[a.key]))issues.push([1,'Fahrwege prüfen'])
+ if(routeAccess().missing.length)issues.push([1,'Fahrwege prüfen'])
  return issues
 }
 function issueLinks(){
@@ -729,7 +764,7 @@ function go(i){placing=-1;editing=-1;tab=i;draw='';pts=[];focus=null;zoom=1;rend
 function render(){if(!j){$('top').innerHTML='<section><h1>Mähkonzept</h1>Mit «Supabase» einen Auftrag laden, mit «+ Auftrag» eine Installation und die ERP-Offerte importieren oder eine Sicherung öffnen.</section>';$('nav').innerHTML=$('work').innerHTML='';return}upgrade(j);heading();$('nav').innerHTML=[0,1,7,6,2,3,4,5].map(i=>'<button class="'+(tab===i?'on':'')+'" onclick="go('+i+')">'+tabs[i]+'</button>').join('');let body='';
 if(tab===0||tab===1){body='<div class=grid><section><div class=row><h2>Situationsplan</h2>'+(tab?'<div><button onclick="scaleMap(1.5)">+</button> <button onclick="scaleMap(1/1.5)">−</button> <button onclick="zoom=1;focus=null;map()">Gesamt</button></div>':'<button onclick="go(1)">Plan bearbeiten →</button>')+'</div><div id=map></div><div class=sub id=credit></div></section><div>';
 if(!tab)body+=issueLinks()+'<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div>'+lawnSummary()+'<h3>Geräte und Flächen</h3>'+fleetLines().map(l=>'<p class=sub>'+esc(l)+'</p>').join('')+'<button onclick="go(6)">Geräte zuordnen</button>' +'<p class=sub>'+esc(refInfo(j.g))+'</p></section>'+(j.skipQuestions?'<section><h3>Klärungen übersprungen</h3><p>Das Dossier enthält den Hinweis zu den bauseitigen Leistungen.</p><button onclick="go(4)">Einstellung ändern</button></section>':'<section><h3>Nächste Klärungen</h3>'+j.q.filter(isOpenQuestion).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>');
-else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else body+=locList()+routeChoices()+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div><button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Grün die Arbeitsflächen. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>';body+='</div></div>'}
+else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else {const access=routeAccess();body+=locList()+routeChoices(access)+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div>'+pathTarget(access,r)+'<button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Grün die Arbeitsflächen. Ein Weg wird erkannt, wenn ein Ende höchstens 1 m von der Station entfernt liegt und das andere eindeutig in einer Arbeitsfläche liegt. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>'}body+='</div></div>'}
 if(tab===2)body='<div class=pair><section><h2>Titelseite</h2>'+['title','client','intro'].map((k,i)=>field(['Projekt','Auftraggeber','Untertitel'][i],k,j[k],i===2)).join('')+'<hr><button onclick="go(7)">Arbeitsflächen und Mähhäufigkeit bearbeiten</button></section><section><h2>Kundentexte</h2>'+['machines','quality','info','extra'].map((k,i)=>field(['Geräte und Aufteilung','Ergänzungen zum Mähziel','Weitere Informationen','Leistungsabgrenzung'][i],k,j[k],true)).join('')+'<p class=sub>Schnittqualität und Mähhäufigkeit werden je Arbeitsfläche erfasst. Eigene Texte hier ergänzen die Angaben im Dossier.</p></section></div>';
 if(tab===2)body=coverUI()+body+svcUI();if(tab===3)body=stationUI();
 if(tab===4)body=skipPanel()+(j.skipQuestions?'':'<p>Ignorierte Fragen zählen für diesen Auftrag nicht als offen und erscheinen nicht im Dossier. Deine Antworten bleiben gespeichert. Antworten bleiben intern, bis du «Im Dossier anzeigen» wählst. Nur bestätigte Antworten erscheinen im Kundendokument.</p><div class=pair>'+j.q.map(questionCard).join('')+'</div><button onclick="j.q.push({id:\'custom\'+Date.now(),title:\'\',a:\'\',ok:false,show:false});save();render();window.scrollTo(0,document.body.scrollHeight)">+ Frage hinzufügen</button>');
