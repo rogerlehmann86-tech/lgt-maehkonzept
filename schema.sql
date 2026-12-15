@@ -48,3 +48,13 @@ $$;
 revoke all on function public.lgt_maeh_laden(text),public.lgt_maeh_speichern(jsonb,uuid) from public,anon;
 grant execute on function public.lgt_maeh_laden(text),public.lgt_maeh_speichern(jsonb,uuid) to authenticated;
 notify pgrst,'reload schema';
+create function public.lgt_maeh_loeschen(nr text, bisher uuid) returns boolean
+language plpgsql security definer set search_path='' as $$
+begin
+ delete from public.lgt_maehkonzepte m where m.owner_id=auth.uid() and m.nummer=nr and m.stand=bisher
+ and exists(select 1 from public.lgt_staff s where s.user_id=auth.uid() and s.active);
+ return found;
+end $$;
+revoke all on function public.lgt_maeh_loeschen(text,uuid) from public,anon;
+grant execute on function public.lgt_maeh_loeschen(text,uuid) to authenticated;
+notify pgrst,'reload schema';
