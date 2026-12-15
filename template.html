@@ -6,6 +6,9 @@
 #work .needs-entry:focus-visible{outline:2px solid #a81522;outline-offset:2px}
 #work label:has(> .needs-entry[data-k])::before{content:'Offen';float:right;color:#a81522;font-size:12px;font-weight:600}
 #work .needs-confirm{background:#ffe2e2;color:#89101b;border-radius:5px;padding:5px 8px}
+#work .flag10{border:1px solid #cc2431;border-left:5px solid #cc2431;background:#fff1f1;padding:16px;border-radius:10px;margin-bottom:14px}
+#work .flag10 .tag:not(.ok){background:#b81620;color:white}
+#work details summary{cursor:pointer}
 </style>
 <header><img alt="LGT" style="background:white;padding:6px;width:160px" src="data:image/jpeg;base64,__LOGO__"><b>Mähkonzept</b><small id=status></small><div class=push></div><button onclick="cloud()">Supabase · Laden / Speichern</button><button onclick="openLibrary()">Bilder</button><button onclick="openNew()">+ Auftrag</button><button onclick="pick('backup')">Öffnen</button><button onclick="backup()">Sichern</button><button class=go onclick="exportPDF()">Dossier erstellen ↓</button></header>
 <main><div id=top></div><nav id=nav></nav><div id=work></div><div class=sub>LGT · Lehmann Gerätetechnik GmbH &nbsp; | &nbsp; Änderungen bleiben zunächst im Browser. Über «Supabase» online speichern. Über «Sichern» eine Auftragskopie inklusive Offerte herunterladen. Vertrauliche Kundendaten.</div></main>
@@ -13,7 +16,8 @@
 <script>__LIB__</script><script>__PDF__</script><script>__WORKER__</script>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fmt=n=>Math.round(n).toLocaleString('de-CH'),bytes=b=>Uint8Array.from(atob(b),x=>x.charCodeAt(0)),demo=null,offer='',ortho='__MAP__',cover='__COVER__';
-const labels=['Station / Standort','Stromanschluss','Ausführungsart der Zuleitung','Ausführung der Steckdosen','Vorsicherung','Distanz Steckdose – Station (m)','Untergrund / Plattenformat','Länge Stationsfläche (cm)','Breite Stationsfläche (cm)','Bauseitige Arbeiten und Zuständigkeit','Anzahl Steckdosen','Strombedarf der Station (A)'];
+// Slots 1 und 4 bleiben für bestehende Auftragskopien reserviert.
+const labels=['Station / Standort','','Ausführungsart der Zuleitung','Ausführung der Steckdosen','','Distanz Steckdose – Station (m)','Untergrund','Länge Stationsfläche (cm)','Breite Stationsfläche (cm)','Weitere bauseitige Arbeiten (optional)','Anzahl Steckdosen','Strombedarf der Station (A)'];
 const tabs=['Übersicht','Lageplan','Präsentation','Stationen','Klärungen','Dateien','Geräte','Arbeitsflächen'];
 let j,db,jobs=[],tab=0,draw='',pts=[],timer,zoom=1,focus=null;
 const logo='__LOGO__';
@@ -31,23 +35,30 @@ function ids(list){
 function titleFor(g){return (g.length===1?'Station ':'Stationen ')+ids(g)}
 function stationRows(g){
  const rows=[]
- for(let k=1;k<=9;k++){
-  if(k===3){rows.push(...utilityRows(g));continue}
+ for(const k of [2,3,5,6,7,8,9]){
+  if(k===3){rows.push(...utilityRows(g));const plan=fusePlan(g);if(plan)rows.push(['Vorsicherung',plan]);continue}
   const values=new Map()
   for(const i of g){
    const v=j.st[i][k]?.trim()
-   if(!v&&j.omit[i][k])continue
+   if(!v&&(j.omit[i][k]||k===9))continue
    const key=v||'Offen'
    if(!values.has(key))values.set(key,[])
    values.get(key).push(i)
   }
   if(values.size)rows.push([labels[k]+(g.length>1&&[4,7,8].includes(k)?' je Station':''),[...values].map(([v,a])=>(a.length===g.length?'':ids(a)+': ')+v).join('\n')])
  }
+ if(!j.skipQuestions){
+  const names=g.map(i=>{
+   const q=j.q.find(q=>q.id.startsWith('ground:'+j.stationKeys[i]+':')&&inDossier(q))
+   return q?(g.length>1?ids([i])+' · ':'')+q.a:''
+  }).filter(Boolean)
+  if(names.length)rows.push(['Zuständig für den Untergrund',names.join('\n')])
+ }
  const sum=footprint(g)
  if(sum)rows.splice(Math.max(0,rows.findIndex(r=>r[0]===labels[9])<0?rows.length:rows.length-1),0,['Untergrund insgesamt',sum])
  return rows
 }
-const order=[0,1,2,10,3,11,4,5,6,7,8,9]
+const order=[0,2,10,3,11,5,6,7,8,9]
 function formatN(n){return n.toLocaleString('de-CH',{maximumFractionDigits:6})}
 function metric(v,k){
  const raw=String(v??'').trim().replace(k===11?/\s*a$/i:/\s*cm$/i,'').trim()
@@ -115,6 +126,7 @@ function footprint(g){
 }
 function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
 function stationField(i,k){
+ if(k===6)return groundSelect(i)+groundHint(i)
  const attr={3:'list="socketTypes" placeholder="z. B. IP55"',10:'list="socketQty" inputmode="numeric" placeholder="z. B. 1"',11:'inputmode="decimal" placeholder="z. B. 1,5"',7:'inputmode="decimal"',8:'inputmode="decimal"'}
  return field(labels[k],'st.'+i+'.'+k,j.st[i][k],k===9).replace('<input ','<input '+(attr[k]||'')+' ')+([7,8,10,11].includes(k)?'<small style="color:#b40000" id="err'+i+'_'+k+'" '+(invalid(i,k)?'':'hidden')+'>'+(k===10?'Ganze Anzahl ab 0 eingeben.':'Bitte gültigen Zahlenwert eingeben.')+'</small>':'')
 }
@@ -129,7 +141,7 @@ function adopt(i){
  const g=clusters().find(a=>a.includes(i))
  if(!confirm('Alle Bauangaben und Auslassungen von L'+(i+1)+' für '+ids(g)+' übernehmen? Individuelle Bauangaben werden ersetzt. Namen und Positionen bleiben erhalten.'))return
  for(const n of g){j.st[n]=[j.st[n][0],...j.st[i].slice(1)];j.omit[n]=[j.omit[n][0],...j.omit[i].slice(1)]}
- reset(['power','charge']);save();render()
+ reset(['power','charge']);cleanStations(j);save();render()
 }
 function same(i){
  const id=j.groups[i]||crypto.randomUUID()
@@ -140,7 +152,7 @@ function same(i){
 function removeSt(i){
  if(!confirm('Station '+(i+1)+' entfernen?'))return
  for(const u of j.fleet){if(u.station===i)u.station=null;else if(u.station>i)u.station--}
- for(const a of [j.st,j.pos,j.omit,j.groups])a.splice(i,1)
+ for(const a of [j.st,j.pos,j.omit,j.groups,j.stationKeys])a.splice(i,1)
  stSave()
 }
 function skip(i,k,checked){
@@ -150,7 +162,9 @@ function skip(i,k,checked){
 }
 function stationUnits(i){
  const list=j.fleet.map((u,n)=>u.station===i?esc(unitTitle(n)):'').filter(Boolean)
- return '<details style="margin-bottom:14px" '+(activeStation===i?'open':'')+'><summary style="cursor:pointer">Geräte (optional) · '+(list.join(', ')||'Keine Zuordnung')+'</summary>'+
+ const missing=stationUnlinked(i)
+ return '<details class="'+(missing?'flag10':'')+'" style="margin-bottom:14px" '+(activeStation===i?'open':'')+'><summary style="cursor:pointer">Geräte (optional) · '+(list.join(', ')||(missing?'Zuordnung prüfen':'Keine Zuordnung'))+'</summary>'+
+ (!list.length?'<label><input type=checkbox '+(j.spare?.[j.stationKeys[i]]?'checked':'')+' onchange="j.spare??={};j.spare[j.stationKeys['+i+']]=this.checked;save();render()"> Ohne Gerät vorgesehen</label>':'')+
  j.fleet.map((u,n)=>'<label><input type=checkbox '+(u.station===i?'checked':'')+' onchange="linkStation('+n+','+i+',this.checked)"> '+esc(unitTitle(n))+(u.station!=null&&u.station!==i?' · aktuell L'+(u.station+1):'')+'</label>').join('')+'<button onclick="go(6)">Geräte verwalten</button></details>'
 }
 let activeStation=null
@@ -159,8 +173,13 @@ function linkStation(n,i,on){
  assignStation(n,on?i:'')
  activeStation=null
 }
+function groundHint(i){
+ const q=j.q.find(q=>q.id.startsWith('ground:'+j.stationKeys[i]+':'))
+ if(!q||j.skipQuestions)return ''
+ return '<button onclick="go(4)" class="'+(isOpenQuestion(q)?'needs-entry':'')+'">'+(q.ignored?'Zuständigkeit ignoriert':q.ok?'Zuständigkeit geklärt':'Zuständigkeit klären →')+'</button>'
+}
 function stationUI(){
- return '<datalist id=socketTypes><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen für eine gemeinsame Bauanweisung auswählen. Die Positionen im Plan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse gelten für eine durchgehende rechteckige Fläche ohne Zwischenräume. Strombedarf je Station in Ampere eingeben. Die Vorsicherung bleibt separat.</p></section>'+
+ return stationAlerts()+'<datalist id=socketTypes><option value="Einzeldose 230V IP55"><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen für eine gemeinsame Bauanweisung auswählen. Die Positionen im Plan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse gelten für eine durchgehende rechteckige Fläche ohne Zwischenräume. Strombedarf je Station in Ampere eingeben. Die Vorsicherung erscheint als Planungswert in den Bauanweisungen im PDF.</p></section>'+
  j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button class="'+(j.pos[i]?'':'needs-entry')+'" onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+(clusters().some(a=>a.length>1&&a.includes(i))?'<button onclick="adopt('+i+')">Bauangaben für Gruppe übernehmen</button>':'')+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div>'+stationUnits(i)+'<p class=sub>Rot hinterlegte Felder sind noch offen. Mit «Entfällt» lässt du ein leeres Feld im Dossier weg. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+order.map(k=>'<div>'+stationField(i,k)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
 }
 
@@ -246,14 +265,7 @@ function updateAreaQuestions(i,before,v=j){
  const a=areas(v.g)[i]
  if(!a)return
  const row=lawns(v)[i],id=a.properties.id||i
- const q=v.q.find(q=>q.id==='hours'+id)
- const autoTitle=x=>x.name+' – Stehen täglich '+(x.hours===''?'–':x.hours)+' Stunden für '+(x.grade||'die Mahd')+' zur Verfügung?'
- if(q){
-  const original=questions(v.g).find(z=>z.id===q.id)
-  if(q.title===original?.title||q.title===autoTitle(before))q.title=autoTitle(row)
-  q.ok=false
- }
- for(const x of v.q.filter(x=>x.id==='path'+id||x.id==='note'+id)){
+ for(const x of v.q.filter(x=>x.id==='note'+id)){
   if(x.title.startsWith(before.name+' – '))x.title=row.name+x.title.slice(before.name.length)
  }
 }
@@ -304,7 +316,7 @@ function reloadFleet(v,g){
  for(const u of fresh){
   const prev=old.get(u.id)
   if(!prev)continue
-  u.station=prev.station
+  u.station=prev.station;u.noStation=prev.noStation
   if(prev.renamed){u.name=prev.name;u.renamed=true}
   if(prev.edited){u.lawns=prev.lawns;u.edited=true}
  }
@@ -375,7 +387,9 @@ function assignLawn(i,k,on){
  u.edited=true;fleetSave()
 }
 function assignStation(i,value){
- j.fleet[i].station=value===''?null:Number(value)
+ j.fleet[i].noStation=value==='none'
+ j.fleet[i].station=value===''||value==='none'?null:Number(value)
+ if(j.fleet[i].station!=null&&j.spare)delete j.spare[j.stationKeys[j.fleet[i].station]]
  fleetSave(true)
 }
 function unitTitle(i){return 'G'+(i+1)+' · '+j.fleet[i].name}
@@ -400,9 +414,9 @@ function fleetUI(){
  ${missing.length?'<p class=warn>Ohne Gerät: '+missing.map(a=>esc(a[1])).join(', ')+'</p>':''}
  <label><input type=checkbox ${j.useFleet!==false?'checked':''} onchange="j.useFleet=this.checked;save();render()"> Zuordnung ins Dossier übernehmen</label>
  <div class=sub>Änderungen an Geräten oder Zuordnungen aktivieren die Ausgabe. Eigene Gerätetexte unter «Präsentation» bleiben als Ergänzung erhalten. Bitte auf Doppelungen prüfen.</div></section>
- <div class=pair>${j.fleet.map((u,i)=>`<section id="unit${i}"><div class=row><b>${esc(unitTitle(i))}</b><span class="tag ${u.lawns.length?'ok':''}">${esc(u.source)}${u.lawns.length?'':' · Ohne Fläche'}</span></div>
+ <div class=pair>${j.fleet.map((u,i)=>`<section id="unit${i}" class="${u.lawns.length?'':'flag10'}"><div class=row><b>${esc(unitTitle(i))}</b><span class="tag ${u.lawns.length?'ok':''}">${esc(u.source)}${u.lawns.length?'':' · Ohne Fläche'}</span></div>
  <hr>${opts.map(([k,name],n)=>`<label><input type=checkbox ${u.lawns.includes(k)?'checked':''} onchange="assignLawn(${i},${n},this.checked)"> ${esc(name)}</label>`).join('')}
- <label>Ladestation (optional)<select style="display:block;width:100%;margin-top:5px" onchange="assignStation(${i},this.value)"><option value="">Keine Zuordnung</option>${j.st.map((s,n)=>'<option value="'+n+'" '+(u.station===n?'selected':'')+'>'+esc(stationName(n))+'</option>').join('')}</select></label>
+ <label>Ladestation (optional)<select class="${u.station==null&&!u.noStation?'needs-entry':''}" style="display:block;width:100%;margin-top:5px" onchange="assignStation(${i},this.value)"><option value="">Zuordnung offen</option><option value="none" ${u.noStation?'selected':''}>Keine Station nötig</option>${j.st.map((s,n)=>'<option value="'+n+'" '+(u.station===n?'selected':'')+'>'+esc(stationName(n))+'</option>').join('')}</select></label>
  <div class=row><button onclick="editUnit(${i})">Umbenennen</button><button onclick="removeUnit(${i})">Entfernen</button></div></section>`).join('')}</div>`
 }
 function openUnit(){
@@ -428,6 +442,7 @@ function upgrade(v){
  v.omit=v.st.map((_,i)=>labels.map((_,k)=>!!v.omit?.[i]?.[k]));
  v.services??=[];v.pos??=v.st.map((_,i)=>stations(v.g)[i]?.geometry.coordinates||null);
  while(v.pos.length<v.st.length)v.pos.push(null);
+ cleanStations(v)
 }
 function locs(){return j.pos.map((p,i)=>p?{geometry:{coordinates:p},index:i}:null).filter(Boolean)}
 function choose(i){go(1);placing=i;render();window.scrollTo(0,0)}
@@ -456,11 +471,109 @@ function gps([x,y]){return [(x+136306*256)/2**26*360-180,Math.atan(Math.sinh(Mat
 function dist(p,q){return Math.hypot(...xy(p).map((v,i)=>v-xy(q)[i]))*.597164*Math.cos((p[1]+q[1])*Math.PI/360)}
 function measure(r){let p=r.p.map(xy),s=.597164*Math.cos(r.p[0][1]*Math.PI/180);return r.type==='line'?fmt(r.p.slice(1).reduce((v,a,i)=>v+dist(r.p[i],a),0))+' m':fmt(Math.abs(p.reduce((v,[x,y],i)=>{let [u,w]=p[(i+1)%p.length];return v+x*w-y*u},0))*s*s/2)+' m²'}
 function quality(g){return areas(g).some(a=>a.properties.cuttingQuality==='ProSport')?'Für die ProSport-Flächen ist ein vollständiger Schnitt pro Tag geplant. Die verfügbare Mähzeit, Ladepausen und Fahrwege bestimmen, ob die Geräte dieses Ziel im Betrieb erreichen.':''}
-function questions(g){let q=[['devices','Welche Geräte übernehmen welche Flächen?'],['charge',stations(g).length+' Ladestandort(e) im Plan. Wie viele Ladestationen sind wo vorgesehen?'],['power','Sind Stromversorgung, Untergrund und Zuständigkeiten mit der Bauherrschaft abgestimmt?'],['scope','Welche Leistungen sind in der Offerte ausgeschlossen?'],['season','Ist die hinterlegte Saison von '+(g.project?.seasonDurationMonths??'–')+' Monat(en) korrekt?']];if(refs(g).length)q.push(['ref','Ist die Referenzstation verfügbar und für diesen Auftrag vorgesehen? '+refInfo(g)]);for(let [i,a] of areas(g).entries()){let p=a.properties;q.push(['path'+(p.id||i),p.name+' – Wie verläuft der Fahrweg zur Ladestation?'],['hours'+(p.id||i),p.name+' – Stehen täglich '+(p.availableHoursToCutPerDay??'–')+' Stunden für '+(p.cuttingQuality||'die Mahd')+' zur Verfügung?']);if(p.notes)q.push(['note'+(p.id||i),p.name+' – Was bedeutet die Notiz «'+p.notes+'»?'])}return q.map(([id,title])=>({id,title,a:'',ok:false,show:false}))}
+const socketDefault='Einzeldose 230V IP55'
+const grounds=['Gartenplatten','Pflastersteine','Direkt auf den Rasen']
+function fusePlan(g){
+ const currents=g.map(i=>metric(j.st[i][11],11))
+ if(g.every(i=>metric(j.st[i][10],10)===0))return ''
+ const standard=g.every(i=>{
+  const s=j.st[i],type=s[3].toLowerCase().replace(/\s/g,'')
+  return ['einzeldose230vip55','t13ip55','t13230vip55','einzeldose230vt13ip55'].includes(type)&&metric(s[10],10)!==0
+ })
+ if(g.every(i=>j.omit[i][11]&&j.omit[i][10]&&j.omit[i][3]&&!j.st[i][11]?.trim()&&!j.st[i][3]?.trim()))return ''
+ if(!standard||currents.some(n=>!n)||currents.reduce((s,n)=>s+n,0)>10)
+  return 'Durch die Elektrofachperson je Stromkreis festzulegen.'
+ return '10 A als Planungswert für einen separaten 230-V-Stromkreis mit T13. Die Elektrofachperson prüft Zuleitung, Schutz und weitere Lasten vor der Ausführung.'
+}
+function groundSelect(i){
+ const current=j.st[i][6]||''
+ const choices=[...grounds]
+ if(current&&!choices.includes(current))choices.unshift(current)
+ return '<label>Untergrund<select style="display:block;width:100%;margin-top:4px" data-ground="'+i+'" onchange="changeGround('+i+',this.value)"><option value="">Bitte auswählen</option>'+choices.map(x=>'<option '+(current===x?'selected':'')+'>'+esc(x)+'</option>').join('')+'</select></label>'
+}
+function changeGround(i,val){
+ j.st[i][6]=val;j.omit[i][6]=false
+ reset(['power']);cleanStations(j);save();render()
+}
+function questions(g){
+ const list=[['power','Sind Stromversorgung, Untergrund und Zuständigkeiten mit der Bauherrschaft abgestimmt?'],['scope','Welche Leistungen sind in der Offerte ausgeschlossen?']]
+ areas(g).forEach(({properties:p},i)=>{
+  if(String(p.notes??'').trim())list.push(['note'+(p.id||i),p.name+' – Was bedeutet die Notiz «'+p.notes+'»?'])
+ })
+ return list.map(([id,title])=>({id,title,a:'',ok:false,show:false}))
+}
+function cleanStations(v){
+ v.stationKeys??=[]
+ v.stationKeys.length=v.st.length
+ v.groundAnswers??={}
+ v.travel??={}
+ v.retiredAnswers??=[]
+ const keep=[]
+ for(const q of v.q){
+  if(q.id.startsWith('ground:')){
+   v.groundAnswers[q.id]=q
+  }else if(['charge','devices','season','ref','customR'].includes(q.id)||/^(path|hours)/.test(q.id)||(/^custom\d+$/.test(q.id)&&q.title.startsWith('Stimmen Projekt, Offerte, Geräte, Zeichnungen und Texte nach dem Austausch'))){
+   if(q.a||q.ok||q.ignored)v.retiredAnswers.push(q)
+  }else keep.push(q)
+ }
+ v.st.forEach((s,i)=>{
+  if(!v.stationKeys[i]){
+   v.stationKeys[i]=crypto.randomUUID()
+   if(!s[3]?.trim()&&!v.omit[i][3]&&metric(s[10],10)!==0)s[3]=socketDefault
+  }
+  const ground=s[6]?.trim()||''
+  if(!ground||/^(direkt auf (den )?rasen|rasen)$/i.test(ground))return
+  const id='ground:'+v.stationKeys[i]+':'+ground
+  const title='L'+(i+1)+' · Wer übernimmt die Arbeiten für den Untergrund ('+ground+')?'
+  const q=v.groundAnswers[id]??={id,title,a:'',show:false,ok:false}
+  if(q.title===q.generatedTitle)q.title=title
+  q.generatedTitle=title
+  keep.push(q)
+ })
+ v.q=keep
+ for(const r of v.routes)if(r.type==='line')r.pathKey??=crypto.randomUUID()
+ const active=new Set(v.routes.filter(r=>r.type==='line').map(r=>r.pathKey))
+ for(const k of Object.keys(v.travel))if(v.travel[k]!=='direct'&&!active.has(v.travel[k]))delete v.travel[k]
+}
+function previousPath(a,i){
+ const p=areas()[i]?.properties
+ const prior=p&&j.retiredAnswers.find(x=>x.id==='path'+(p.id||i)&&x.a?.trim())
+ return prior?'<p class=sub>Bisherige Angabe · '+esc(prior.a)+'</p>':''
+}
+function routeChoices(){
+ const paths=j.routes.filter(r=>r.type==='line')
+ return '<section><h2>Fahrweg zur Ladestation</h2><p class=sub>Pro Arbeitsfläche einen gezeichneten Fahrweg wählen oder die direkte Zufahrt bestätigen.</p>'+lawns().map((a,i)=>{
+  const value=j.travel[a.key]
+  return '<label>'+a.num+' · '+esc(a.name)+'<select style="display:block;width:100%;margin-top:4px" class="'+(value?'':'needs-entry')+'" onchange="setTravel('+i+',this.value)"><option value="">Fahrweg prüfen</option><option value="direct" '+(value==='direct'?'selected':'')+'>Direkt erreichbar</option>'+paths.map((r,n)=>'<option value="'+n+'" '+(value===r.pathKey?'selected':'')+'>'+routeLabel(r)+' · '+esc(r.name)+'</option>').join('')+'</select></label>'+previousPath(a,i)
+ }).join('')+'</section>'
+}
+function setTravel(i,value){
+ const key=lawns()[i].key
+ if(!value)delete j.travel[key]
+ else j.travel[key]=value==='direct'?'direct':j.routes.filter(r=>r.type==='line')[+value].pathKey
+ save();render()
+}
+function stationUnlinked(i){return !j.fleet.some(u=>u.station===i)&&!j.spare?.[j.stationKeys[i]]}
+function stationAlerts(){
+ const missing=j.fleet.map((u,n)=>u.station==null&&!u.noStation?esc(unitTitle(n)):'').filter(Boolean)
+ return missing.length?'<div class="flag10"><b>Ohne Ladestation</b><p>'+missing.join(', ')+'</p><button onclick="go(6)">Geräte zuordnen oder «Keine Station nötig» wählen</button></div>':''
+}
+function assignmentIssues(){
+ const issues=[]
+ if(j.fleet.some(u=>!u.lawns.length))issues.push([6,'Geräte ohne Arbeitsfläche'])
+ if(j.fleet.some(u=>u.station==null&&!u.noStation)||j.st.some((_,i)=>stationUnlinked(i)))issues.push([3,'Stationszuordnung prüfen'])
+ if(j.st.some((_,i)=>!j.pos[i]))issues.push([1,'Standorte fehlen'])
+ if(lawns().some(a=>!j.travel[a.key]))issues.push([1,'Fahrwege prüfen'])
+ return issues
+}
+function issueLinks(){
+ const issues=assignmentIssues()
+ return issues.length?'<section class="bar">'+issues.map(([i,t])=>'<button class="needs-entry" onclick="go('+i+')">'+t+'</button>').join('')+'</section>':''
+}
 function refInfo(g){return refs(g).length&&stations(g).length?'Abstand zur ersten Ladestation ca. '+(dist(refs(g)[0].geometry.coordinates,stations(g)[0].geometry.coordinates)/1000).toFixed(2).replace('.',',')+' km.':''}
 function make(n,g,pdf,gn,pn){return {n,g,pdf,gn,pn,title:g.project?.name||'Mähkonzept',client:g.project?.customer?.companyName||'',intro:'Automatisierte Rasenpflege',machines:products(g),quality:'',info:'',extra:'',names:areas(g).map(a=>a.properties.name),routes:[],st:Array.from({length:Math.max(1,stations(g).length)},(_,i)=>['Ladestation '+(i+1),...Array(11).fill('')]),q:questions(g),rev:1}}
 function sample(){return null}
-function save(){if(!db){$('status').textContent='Nur im Speicher – bitte sichern';return}let t=db.transaction('jobs','readwrite');t.objectStore('jobs').put(j);t.oncomplete=()=>$('status').textContent='Lokal gespeichert';t.onabort=()=>alert('Speichern fehlgeschlagen. Bitte Auftrag sichern.')}
+function save(){if(j&&(!j.stationKeys||j.stationKeys.length!==j.st.length))upgrade(j);if(!db){$('status').textContent='Nur im Speicher – bitte sichern';return}let t=db.transaction('jobs','readwrite');t.objectStore('jobs').put(j);t.oncomplete=()=>$('status').textContent='Lokal gespeichert';t.onabort=()=>alert('Speichern fehlgeschlagen. Bitte Auftrag sichern.')}
 __CLOUD__
 __COVERS__
 function init(){document.querySelectorAll('header button').forEach(b=>b.hidden=false);let r=indexedDB.open('lgt-maehkonzept1-'+auth.user.id,1);r.onupgradeneeded=()=>r.result.createObjectStore('jobs',{keyPath:'n'});r.onerror=()=>{jobs=[];j=null;render()};r.onsuccess=()=>{db=r.result;let a=db.transaction('jobs').objectStore('jobs').getAll();a.onsuccess=()=>{jobs=a.result;j=jobs[0];if(!j){jobs=[];j=null}else $('status').textContent='Lokal gespeichert';render()}}}
@@ -470,13 +583,13 @@ function base(f){return new Promise((res,rej)=>{let r=new FileReader;r.onload=()
 async function readPDF(f){let b=await base(f);await PDFLib.PDFDocument.load(bytes(b));let text=await offerText(b);return {b,n:text.match(/(?:Kostenvoranschlag|Offerte|Angebot)\s*(?:[-–]?\s*(?:Nr\.?|Nummer))?\s*:?\s*([0-9][\w./-]*)/i)?.[1],text}}
 async function offerText(b){let text="";try{let doc=await pdfjsLib.getDocument({data:bytes(b),isEvalSupported:false,disableFontFace:true}).promise;for(let i=1;i<=Math.min(doc.numPages,5);i++){let rows=[];for(let item of (await(await doc.getPage(i)).getTextContent()).items){if(!item.str?.trim())continue;let y=item.transform[5],r=rows.find(z=>Math.abs(z.y-y)<4);if(!r)rows.push(r={y,items:[]});r.items.push(item)}text+=rows.sort((a,b)=>b.y-a.y).map(r=>r.items.sort((a,b)=>a.transform[4]-b.transform[4]).map(x=>x.str).join(' ')).join('\n')+'\n'}await doc.destroy()}catch(e){console.error(e.message)}return text}
 function openNew(){$('dlg').innerHTML='<h2>Auftrag anlegen</h2><label>Installation (.json)<input type=file id=geo accept=".json,.geojson"></label><label>ERP-Offerte (.pdf)<input type=file id=erp accept=".pdf"></label><p class=sub>Die Offertnummer wird aus dem PDF vorgeschlagen.</p><button class=go onclick="createJob()">Einlesen</button> <button onclick="$(\'dlg\').close()">Abbrechen</button>';$('dlg').showModal()}
-function detect(v,t){v.offerModels=offerModels(t);if(/Roborock/i.test(t)&&!/Roborock/i.test(products(v.g))&&!v.q.some(x=>/Roborock/i.test(x.title)))v.q.push({id:'customR',title:'Welche Arbeitsfläche übernimmt der Roborock aus der Offerte?',a:'',ok:false,show:false})}
+function detect(v,t){v.offerModels=offerModels(t)}
 async function createJob(){try{let a=$('geo').files[0],b=$('erp').files[0];if(!a||!b)throw Error('Bitte beide Dateien auswählen.');let g=JSON.parse(await a.text());valid(g);let p=await readPDF(b),n=prompt('Offertnummer prüfen',p.n||'')?.trim();if(!n)return;if(jobs.some(x=>x.n===n))throw Error('Auftrag existiert. Unter Dateien die Quelle ersetzen.');let v=make(n,g,p.b,a.name,b.name);detect(v,p.text);$('dlg').close();jobs.push(v);j=v;save();go(0)}catch(e){alert(e.message)}}
 function pick(kind){let el=document.createElement('input');el.type='file';el.accept=kind==='pdf'?'.pdf':kind==='backup'?'.lgt':'.json,.geojson';el.onchange=async()=>{try{let f=el.files[0];if(!f)return;let v=structuredClone(j);if(kind==='backup'){v=JSON.parse(await f.text());valid(v.g);if(!Number.isSafeInteger(v.rev)||!v.n||!v.pdf||!Array.isArray(v.q)||!Array.isArray(v.routes)||!Array.isArray(v.st))throw Error('Ungültige Sicherung');await PDFLib.PDFDocument.load(bytes(v.pdf));if(jobs.some(x=>x.n===v.n)&&!confirm('Auftrag '+v.n+' durch Sicherung ersetzen?'))return}
 else{if(kind==='pdf'){let p=await readPDF(f);let n=p.n||prompt('Nummer nicht erkannt. Offertnummer eingeben');if(!n)return;if(n!==j.n){if(!confirm('Neue Nummer '+n+' als eigenen Auftrag mit bisherigen Angaben anlegen?'))return;if(jobs.some(x=>x.n===n))throw Error('Nummer schon vorhanden.');v.n=n}v.pdf=p.b;v.pn=f.name;detect(v,p.text)}
-else{let g=JSON.parse(await f.text());valid(g);reloadFleet(v,g);let old=areas(v.g);v.names=areas(g).map(a=>{let i=old.findIndex(x=>x.properties.id&&x.properties.id===a.properties.id);return i<0?a.properties.name:(v.names[i]===old[i].properties.name?a.properties.name:v.names[i])});if(v.machines===products(v.g))v.machines=products(g);let q=questions(g);for(let x of q){let prev=v.q.find(y=>y.id===x.id);if(prev){x.a=prev.a;x.show=prev.show;if(prev.ignored&&prev.title===x.title)x.ignored=true}}v.q=q.concat(v.q.filter(x=>x.id.startsWith('custom')||x.a&&!q.some(y=>y.id===x.id)));if(confirm('Ladestandorte aus der neuen JSON übernehmen? Abbrechen behält die bisherigen Positionen.')){stations(g).forEach((a,i)=>{v.pos[i]=a.geometry.coordinates;if(!v.st[i])v.st.push(['Ladestation '+(i+1),...Array(11).fill('')])})}if(v.picture?.mode==='auto'||v.picture?.mode==='aerial')delete v.picture;v.g=g;v.gn=f.name;if(v.routes.length&&!confirm('Bisherige GPS-Zeichnungen übernehmen? Abbrechen entfernt die Zeichnungen im neuen Stand.'))v.routes=[];initFleet(v);areas(g).forEach((a,i)=>updateAreaQuestions(i,{name:a.properties.name},v))}
-if(!confirm('Datei übernehmen? Kundentexte und Stationsangaben bleiben erhalten. Alle Bestätigungen werden zur Prüfung zurückgesetzt.'))return;v.rev++;v.q.forEach(x=>x.ok=false);v.q.unshift({id:'custom'+Date.now(),title:'Stimmen Projekt, Offerte, Geräte, Zeichnungen und Texte nach dem Austausch überein?',a:'',show:false,ok:false})}
-jobs=jobs.filter(x=>x.n!==v.n);jobs.push(j=v);save();go(0)}catch(e){alert('Import fehlgeschlagen: '+e.message)}};el.click()}
+else{let g=JSON.parse(await f.text());valid(g);reloadFleet(v,g);let old=areas(v.g);v.names=areas(g).map(a=>{let i=old.findIndex(x=>x.properties.id&&x.properties.id===a.properties.id);return i<0?a.properties.name:(v.names[i]===old[i].properties.name?a.properties.name:v.names[i])});if(v.machines===products(v.g))v.machines=products(g);let q=questions(g);for(let x of q){let prev=v.q.find(y=>y.id===x.id);if(prev){x.a=prev.a;x.show=prev.show;if(prev.ignored&&prev.title===x.title)x.ignored=true}}v.q=q.concat(v.q.filter(x=>x.id.startsWith('custom')||x.id.startsWith('ground:')||x.a&&!q.some(y=>y.id===x.id)));if(confirm('Ladestandorte aus der neuen JSON übernehmen? Abbrechen behält die bisherigen Positionen.')){stations(g).forEach((a,i)=>{v.pos[i]=a.geometry.coordinates;if(!v.st[i])v.st.push(['Ladestation '+(i+1),...Array(11).fill('')])})}if(v.picture?.mode==='auto'||v.picture?.mode==='aerial')delete v.picture;v.g=g;v.gn=f.name;if(v.routes.length&&!confirm('Bisherige GPS-Zeichnungen übernehmen? Abbrechen entfernt die Zeichnungen im neuen Stand.'))v.routes=[];initFleet(v);areas(g).forEach((a,i)=>updateAreaQuestions(i,{name:a.properties.name},v))}
+if(!confirm('Datei übernehmen? Kundentexte und Stationsangaben bleiben erhalten. Alle Bestätigungen werden zur Prüfung zurückgesetzt.'))return;v.rev++;v.q.forEach(x=>x.ok=false)}
+jobs=jobs.filter(x=>x.n!==v.n);jobs.push(j=v);upgrade(j);save();go(0)}catch(e){alert('Import fehlgeschlagen: '+e.message)}};el.click()}
 const scopeNotice='Die Offerte umfasst ausschliesslich die darin aufgeführten Leistungen und Materialien. Sofern die Offerte nichts anderes vorsieht, organisiert und bezahlt die Bauherrschaft alle erforderlichen baulichen Massnahmen vor Ort. Dazu gehören insbesondere die Vorbereitung der Stationsflächen, Erdarbeiten, Leerrohre und die Bereitstellung der Stromanschlüsse. Bitte schliessen Sie diese Arbeiten vor dem Installationstermin ab.'
 const isOpenQuestion=q=>!q.ignored&&!q.ok
 const inDossier=q=>!q.ignored&&q.ok&&q.show
@@ -500,11 +613,13 @@ function field(label,k,v,big=false){let tag=big?'textarea':'input';return '<labe
 function reset(ids){for(let x of j.q)if(ids.some(id=>x.id.startsWith(id)))x.ok=false}
 $('work').oninput=e=>{let k=e.target.dataset.k;if(!k)return;let path=k.split('.'),o=j;while(path.length>1)o=o[path.shift()];o[path[0]]=e.target.value;if(k.startsWith('services.')){$('sum'+k.split('.')[1]).textContent=price(o)||'Preis offen'}else if(k.startsWith('q.')){o.ok=false;let c=e.target.closest('section').querySelector('.confirm');c.checked=false}else if(k.startsWith('st.')){let [,i,n]=k.split('.');if(e.target.value.trim())j.omit[i][n]=false;let opt=$('opt'+i+'_'+n);let err=$('err'+i+'_'+n);if(err)err.hidden=!invalid(+i,+n);opt.hidden=!!e.target.value.trim();opt.firstChild.checked=j.omit[i][n];$('overview').innerHTML=stationOverview();reset(['power','charge'])}else reset(['devices']);highlightOpen();save();heading()}
 function stationOpen(i,k){
+ if(!order.includes(k)||k===9)return false
  return invalid(i,k)||(!j.st[i][k]?.trim()&&!j.omit[i][k])
 }
-function incomplete(){return j.pos.some(p=>!p)||j.st.some((s,i)=>labels.some((l,k)=>stationOpen(i,k)))}
+function incomplete(){return j.fleet.some(u=>!u.lawns.length)||j.pos.some(p=>!p)||j.st.some((s,i)=>labels.some((l,k)=>stationOpen(i,k)))}
 function highlightOpen(){
  if(tab!==3&&tab!==4)return
+ if(tab===3)for(const el of $('work').querySelectorAll('[data-ground]'))el.classList.toggle('needs-entry',stationOpen(+el.dataset.ground,6))
  for(const el of $('work').querySelectorAll('[data-k]')){
   const [kind,i,k]=el.dataset.k.split('.')
   const open=kind==='st'?stationOpen(+i,+k):kind==='q'&&!j.skipQuestions&&!el.value.trim()
@@ -518,24 +633,24 @@ function highlightOpen(){
   box.parentElement.classList.toggle('needs-confirm',!!(q.title.trim()&&q.a.trim()&&!q.ok))
  })
 }
-function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+(pending()===1?' offene Frage':' offene Fragen'):incomplete()?'Stationsangaben offen':j.skipQuestions?'Klärungen übersprungen':j.q.some(q=>q.ignored)?'Keine offenen Fragen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
+function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offerte '+esc(j.n)+' &nbsp; / &nbsp; Version '+esc(j.rev)+'</div><h1>'+esc(j.title)+'</h1></div><span class="tag '+(pending()||incomplete()?'':'ok')+'">'+(pending()?pending()+(pending()===1?' offene Frage':' offene Fragen'):j.fleet.some(u=>!u.lawns.length)?'Geräte ohne Fläche':incomplete()?'Stationsangaben offen':j.skipQuestions?'Klärungen übersprungen':j.q.some(q=>q.ignored)?'Keine offenen Fragen':'Bestätigt')+'</span><select aria-label="Auftrag" onchange="j=jobs[this.selectedIndex];go(0)">'+jobs.map(x=>'<option '+(x===j?'selected':'')+'>'+esc(x.n+' · '+x.title)+'</option>').join('')+'</select></div>'}
 function go(i){placing=-1;editing=-1;tab=i;draw='';pts=[];focus=null;zoom=1;render()}
 function render(){if(!j){$('top').innerHTML='<section><h1>Mähkonzept</h1>Mit «Supabase» einen Auftrag laden, mit «+ Auftrag» eine Installation und die ERP-Offerte importieren oder eine Sicherung öffnen.</section>';$('nav').innerHTML=$('work').innerHTML='';return}upgrade(j);heading();$('nav').innerHTML=[0,1,7,6,2,3,4,5].map(i=>'<button class="'+(tab===i?'on':'')+'" onclick="go('+i+')">'+tabs[i]+'</button>').join('');let body='';
 if(tab===0||tab===1){body='<div class=grid><section><div class=row><h2>Situationsplan</h2>'+(tab?'<div><button onclick="scaleMap(1.5)">+</button> <button onclick="scaleMap(1/1.5)">−</button> <button onclick="zoom=1;focus=null;map()">Gesamt</button></div>':'<button onclick="go(1)">Plan bearbeiten →</button>')+'</div><div id=map></div><div class=sub id=credit></div></section><div>';
-if(!tab)body+='<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div>'+lawnSummary()+'<h3>Geräte und Flächen</h3>'+fleetLines().map(l=>'<p class=sub>'+esc(l)+'</p>').join('')+'<button onclick="go(6)">Geräte zuordnen</button>' +'<p class=sub>'+esc(refInfo(j.g))+'</p></section>'+(j.skipQuestions?'<section><h3>Klärungen übersprungen</h3><p>Das Dossier enthält den Hinweis zu den bauseitigen Leistungen.</p><button onclick="go(4)">Einstellung ändern</button></section>':'<section><h3>Nächste Klärungen</h3>'+j.q.filter(isOpenQuestion).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>');
-else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else body+=locList()+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div><button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Grün die Arbeitsflächen. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>';body+='</div></div>'}
+if(!tab)body+=issueLinks()+'<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div>'+lawnSummary()+'<h3>Geräte und Flächen</h3>'+fleetLines().map(l=>'<p class=sub>'+esc(l)+'</p>').join('')+'<button onclick="go(6)">Geräte zuordnen</button>' +'<p class=sub>'+esc(refInfo(j.g))+'</p></section>'+(j.skipQuestions?'<section><h3>Klärungen übersprungen</h3><p>Das Dossier enthält den Hinweis zu den bauseitigen Leistungen.</p><button onclick="go(4)">Einstellung ändern</button></section>':'<section><h3>Nächste Klärungen</h3>'+j.q.filter(isOpenQuestion).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>');
+else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else body+=locList()+routeChoices()+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div><button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Grün die Arbeitsflächen. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>';body+='</div></div>'}
 if(tab===2)body='<div class=pair><section><h2>Titelseite</h2>'+['title','client','intro'].map((k,i)=>field(['Projekt','Auftraggeber','Untertitel'][i],k,j[k],i===2)).join('')+'<hr><button onclick="go(7)">Arbeitsflächen und Mähhäufigkeit bearbeiten</button></section><section><h2>Kundentexte</h2>'+['machines','quality','info','extra'].map((k,i)=>field(['Geräte und Aufteilung','Ergänzungen zum Mähziel','Weitere Informationen','Leistungsabgrenzung'][i],k,j[k],true)).join('')+'<p class=sub>Schnittqualität und Mähhäufigkeit werden je Arbeitsfläche erfasst. Eigene Texte hier ergänzen die Angaben im Dossier.</p></section></div>';
 if(tab===2)body=coverUI()+body+svcUI();if(tab===3)body=stationUI();
 if(tab===4)body=skipPanel()+(j.skipQuestions?'':'<p>Ignorierte Fragen zählen für diesen Auftrag nicht als offen und erscheinen nicht im Dossier. Deine Antworten bleiben gespeichert. Antworten bleiben intern, bis du «Im Dossier anzeigen» wählst. Nur bestätigte Antworten erscheinen im Kundendokument.</p><div class=pair>'+j.q.map(questionCard).join('')+'</div><button onclick="j.q.push({id:\'custom\'+Date.now(),title:\'\',a:\'\',ok:false,show:false});save();render();window.scrollTo(0,document.body.scrollHeight)">+ Frage hinzufügen</button>');
 if(tab===7)body=lawnUI();if(tab===6)body=fleetUI();if(tab===5)body='<section><h2>Quelldateien für '+esc(j.n)+'</h2><p>Vor einem Austausch kannst du den aktuellen Stand als eigenständige Auftragskopie sichern.</p><button onclick="backup()">Version '+esc(j.rev)+' sichern</button><hr>'+['json','pdf'].map((k,i)=>'<div class=row><div>'+esc(i?j.pn:j.gn)+'</div><button onclick="pick(\''+k+'\')">'+k.toUpperCase()+' ersetzen</button></div><hr>').join('')+'<button onclick="download(new Blob([bytes(j.pdf)],{type:\'application/pdf\'}),\'Offerte-\'+j.n+\'.pdf\')">Originalofferte herunterladen</button></section>';
 $('work').innerHTML=body;highlightOpen();if(tab===6)findOfferModels(j);if(tab<=1)map();if(tab===2)showPicture()}
 function checkQ(i,c){let x=j.q[i];if(c.checked&&(!x.a.trim()||!x.title.trim())){c.checked=false;return note('Bitte zuerst Frage und Antwort ausfüllen.')}x.ok=c.checked;highlightOpen();save();heading()}
-function stSave(){reset(['power','charge','path']);save();render()}
+function stSave(){upgrade(j);reset(['power','charge','path']);save();render()}
 let editing=-1,view;
-function routeSave(){initFleet(j);reset(['path','devices']);draw='';pts=[];editing=-1;save();render()}
+function routeSave(){initFleet(j);cleanStations(j);reset(['path','devices']);draw='';pts=[];editing=-1;save();render()}
 function editRoute(i){editing=i;draw=j.routes[i].type;pts=structuredClone(j.routes[i].p);map()}
 function start(i){editing=-1;draw=i===1?'line':'area';pts=[];map()}
-function finish(){if(pts.length<(draw==='line'?2:3))return note('Weitere Punkte setzen.');let name=prompt('Bezeichnung im Dossier',j.routes[editing]?.name||(draw==='line'?'Fahrweg '+(j.routes.filter(r=>r.type==='line').length+1):'Arbeitsfläche '+(lawns().length+1)));if(!name?.trim())return;name=name.trim();j.routes[editing<0?j.routes.length:editing]={name,p:pts,type:draw,lawnId:j.routes[editing]?.lawnId};routeSave()}
+function finish(){if(pts.length<(draw==='line'?2:3))return note('Weitere Punkte setzen.');let name=prompt('Bezeichnung im Dossier',j.routes[editing]?.name||(draw==='line'?'Fahrweg '+(j.routes.filter(r=>r.type==='line').length+1):'Arbeitsfläche '+(lawns().length+1)));if(!name?.trim())return;name=name.trim();j.routes[editing<0?j.routes.length:editing]={name,p:pts,type:draw,pathKey:j.routes[editing]?.pathKey,lawnId:j.routes[editing]?.lawnId};routeSave()}
 function scaleMap(f){zoom=Math.max(1,Math.min(16,zoom*f));if(zoom===1)focus=null;map()}
 function svg(print=false){
 let points=areas().flatMap(a=>a.geometry.coordinates.flat()).concat(locs().map(a=>a.geometry.coordinates),j.routes.flatMap(r=>r.p)).map(xy),xs=points.map(a=>a[0]),ys=points.map(a=>a[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,S=Math.max(w,h,15)*1.24/(print?1:zoom),[X,Y]=(!print&&focus)||[x+w/2,y+h/2],u=X-S/2,v=Y-S/2,photo=!!ortho&&u>=-100&&v>=-100&&u+S<=1380&&v+S<=1380;
@@ -743,7 +858,7 @@ for(const a of fields){
 }
 detail('Schnittqualität und Mähziel',j.quality)
 detail('Weitere Informationen',j.info)
-if(!j.skipQuestions)for(let q of j.q.filter(inDossier))detail(q.title,q.a)
+if(!j.skipQuestions)for(let q of j.q.filter(inDossier))if(!q.id.startsWith('ground:'))detail(q.title,q.a)
 paginate('Planpositionen und Mähkonzept',details)
 if(j.services.length){
  const services=j.services.map(s=>[...para(s.name,16,bold,green),...para(price(s)+' '+s.unit+'   /   '+s.tax,14,bold),...para(s.qty+' × CHF '+num(s.price).toFixed(2),11),...para(s.desc)])
@@ -763,7 +878,7 @@ for(const g of clusters()){
   }
   group.push(...pair)
  }
- if(rows.some(([l])=>/^(Strom|Steckdosen|Vorsicherung|Ausführungsart|Distanz)/.test(l)))group.push(...para('Die Summe der Geräteströme dient der Planung. Die Elektrofachperson legt die Absicherung fest.',10,reg,dark,6))
+
  group.at(-1).h+=12;builds.push(group)
 }
 paginate('Bauanweisungen',builds)
