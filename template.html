@@ -110,7 +110,19 @@ function changeLayout(i,v){
  if(!group)return
  j.arrangement[group]=v;reset(['power','charge']);save();heading();$('overview').innerHTML=stationOverview()
 }
-function footprint(g){
+function spacing(g){
+ const n=j.gaps?.[layoutKey(g)]
+ return g.length===1?0:Number.isFinite(n)&&n>=0?n:10
+}
+function changeGap(i,input){
+ const g=clusters().find(a=>a[0]===i)
+ if(!g||g.length<2)return
+ const n=metric(input.value,11)
+ if(n==null){input.value=spacing(g);return note('Abstand in cm ab 0 eingeben.')}
+ j.gaps[layoutKey(g)]=n
+ changeLayout(i,across(g)?'width':'length')
+}
+function dimensions(g){
  let sum=0,missing=[],length=0,width=0
  const side=across(g)
  for(const i of g){
@@ -120,13 +132,20 @@ function footprint(g){
   width=side?width+b:Math.max(width,b)
   sum+=a*b
  }
+ const gap=spacing(g)
+ if(side)width+=gap*(g.length-1)
+ else length+=gap*(g.length-1)
+ return {length,width,side,sum,gap,missing}
+}
+function footprint(g){
+ const {length,width,side,sum,gap,missing}=dimensions(g)
  if(!sum)return ''
  const area=n=>(n/10000).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:4})+' m²'
  if(missing.length)return 'Teilfläche '+area(sum)+' · ohne '+ids(missing)+' (keine Gesamtmasse)'
  const full=length*width
- return 'Länge '+formatN(length)+' cm × Breite '+formatN(width)+' cm · '+area(full)+(g.length>1?'\n'+g.length+' Stationen '+(side?'nebeneinander':'hintereinander')+' ohne Zwischenraum':'')+(Math.abs(full-sum)>0.000001?'\nSumme der Einzelflächen '+area(sum):'')
+ return 'Länge '+formatN(length)+' cm × Breite '+formatN(width)+' cm · '+area(full)+(g.length>1?'\n'+g.length+' Stationen '+(side?'nebeneinander':'hintereinander')+(gap?' mit '+formatN(gap)+' cm Abstand':' ohne Zwischenraum'):'')+(Math.abs(full-sum)>0.000001?'\nSumme der Einzelflächen '+area(sum):'')
 }
-function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
+function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><label>Abstand zwischen Stationen (cm)<input type=number style="width:110px" min=0 step=any value="'+spacing(g)+'" onchange="changeGap('+g[0]+',this)"></label><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
 function stationField(i,k){
  if(k===6)return groundSelect(i)+groundHint(i)
  const attr={3:'list="socketTypes" placeholder="z. B. IP55"',10:'list="socketQty" inputmode="numeric" placeholder="z. B. 1"',11:'inputmode="decimal" placeholder="z. B. 1,5"',7:'inputmode="decimal"',8:'inputmode="decimal"'}
@@ -558,6 +577,7 @@ function upgrade(v){
  if(!v.lawnData&&v.quality&&v.quality===quality(v.g))v.quality=''
  initFleet(v)
  v.arrangement??={}
+ v.gaps??={}
  for(const [i,s] of v.st.entries()){
   if(s.length<12){
    let old=(s[3]||'').trim(),match=old.match(/^(\d+)\s*(?:x|×|Stk\.?)\s*(.+)$/i)
@@ -1004,7 +1024,7 @@ if(byTime.size){
  text('VERFÜGBARE ZEIT INKL. LADEPAUSEN UND FAHRWEGEN',40,y,8,bold,muted);y-=24
  for(const [hrs,which] of byTime)deviceRow(hrs+' h'+(which.length>1?' je Fläche':''),which,[],true)
 }
-if(j.machines&&(j.machines!==products(j.g)||j.useFleet===false))entry('device',j.machines,'')
+if(j.machines&&!byDevice.size)entry('device',j.machines,'')
 if(!byTime.size&&!byDevice.size&&!j.machines)entry('device','Arbeitsflächen',fields.map(a=>a.name).join(' / '))
 function notice(label,value){
  if(!value?.trim())return
@@ -1066,13 +1086,13 @@ if(paths.length||fields.length>4){
  text((photo?'Luftbild © swisstopo':'GPS-Plan')+'   /   Zahlen: Arbeitsflächen    L: Ladestationen    F: Fahrwege',47,156,10,reg,muted)
  y=130
 }
-if(paths.length&&paths.length<=3&&paths.every(r=>bold.widthOfTextAtSize(clean(r.name),11)<370)){
- for(const r of paths){text(routeLabel(r)+'   '+r.name+'   /   ca. '+measure(r),47,y,11,bold);y-=18}
-}else if(paths.length)detail('Fahrwege',paths.map(r=>routeLabel(r)+'   '+r.name+'   /   ca. '+measure(r)).join('\n'))
-
-for(const a of fields){
- if(bold.widthOfTextAtSize(clean(a.name),9)>110||reg.widthOfTextAtSize(clean([a.grade,a.freq].filter(Boolean).join(' · ')),8.5)>215)detail('Arbeitsfläche '+a.num,[a.name,sizeText(a),care(a)].filter(Boolean).join('   /   '))
-}
+for(const a of fields)detail('Arbeitsfläche '+a.num,[a.name,sizeText(a),care(a)].filter(Boolean).join('   /   '))
+detail('Ladestationen',j.st.map((_,i)=>stationName(i)+(j.pos[i]?'':'   /   Standort offen')).join('\n'))
+const access=routeAccess()
+detail('Fahrwege',paths.map(r=>{
+ const destinations=fields.filter(a=>j.travel[a.key]?j.travel[a.key]===r.pathKey:access.links.get(r)?.key===a.key)
+ return [routeLabel(r)+'   '+r.name,...destinations.map(a=>'Fläche '+a.num+' · '+a.name),'ca. '+measure(r)].join('   /   ')
+}).join('\n'))
 detail('Schnittqualität und Mähziel',j.quality)
 detail('Weitere Informationen',j.info)
 if(!j.skipQuestions)for(let q of j.q.filter(inDossier))if(!q.id.startsWith('ground:'))detail(q.title,q.a)
@@ -1083,28 +1103,47 @@ if(j.services.length){
  services[0].unshift(...para('Diese Leistungen sind separat buchbar. Die Preise sind im Total der Offerte '+j.n+' nicht enthalten.',13,reg,dark,21))
  paginate('Optionale Serviceangebote',services)
 }
+function sketch(g,m,base){
+ const {side,length,width,gap}=m
+ const run=side?width:length,depth=side?length:width
+ const scale=Math.min(440/run,111/depth)
+ const w=run*scale,h=depth*scale,x=305-w/2,b=base-86-h/2
+ const line=(x,y,X,Y,c=muted,t=.8)=>pg.drawLine({start:{x,y},end:{x:X,y:Y},color:c,thickness:t})
+ const axis=(x,y,X,Y)=>{
+  line(x,y,X,Y)
+  for(const [a,b] of [[x,y],[X,Y]])line(a-3,b-3,a+3,b+3)
+ }
+ const center=(v,a,y,z=10,c=dark)=>text(v,a-bold.widthOfTextAtSize(clean(v),z)/2,y,z,bold,c)
+ const cm=v=>formatN(v)+' cm'
+ center((side?'Breite ':'Länge ')+cm(run),x+w/2,b+h+13)
+ axis(x,b+h+7,x+w,b+h+7)
+ axis(x-7,b,x-7,b+h)
+ const label=(side?'Länge ':'Breite ')+cm(depth)
+ pg.drawText(clean(label),{x:x-13,y:b+h/2-bold.widthOfTextAtSize(clean(label),9)/2,font:bold,size:9,color:dark,rotate:PDFLib.degrees(90)})
+ rect(x,b,w,h,rgb(.84,.87,.89))
+ let offset=0
+ for(const i of g){
+  const span=metric(j.st[i][side?8:7],side?8:7)*scale
+  const d=metric(j.st[i][side?7:8],side?7:8)*scale
+  const left=x+offset,mid=left+span/2
+  pg.drawRectangle({x:left,y:b,width:span,height:d,color:rgb(.93,.96,1),borderWidth:.7,borderColor:blue})
+  if(span>=19&&d>=19)pin('L'+(i+1),mid,b+d/2-3,blue)
+  else if(span>=12)center('L'+(i+1),mid,b-11,7,blue)
+  offset+=span+gap*scale
+ }
+ for(const [a,c,A,C] of [[x,b,x+w,b],[x,b+h,x+w,b+h],[x,b,x,b+h],[x+w,b,x+w,b+h]])line(a,c,A,C,dark,1)
+ const caption=[...new Set(g.map(i=>j.st[i][6]))].filter(Boolean).join(' / ')||'Stationsfläche'
+ fitText(caption+'   ·   '+(g.length>1?(g.length-1)+' × '+cm(gap)+' Abstand   ·   ':'')+formatN(length*width/10000)+' m²',40,base-166,510,11,bold,muted)
+}
 const builds=[]
 for(const g of clusters()){
- const rows=stationRows(g)
- const placed=g.filter(i=>j.pos[i])
- if(!rows.length&&!placed.length)continue
+ const rows=stationRows(g),m=dimensions(g)
+ if(!rows.length&&!g.some(i=>j.pos[i]))continue
  let group=[...para(titleFor(g),17,bold,green,10)]
- if(placed.length){
-  const detail=svg(true,g),pic=await renderMap(detail.s,950)
-  const side=g.flatMap(i=>lines([j.st[i][0],!j.pos[i]?'Standort offen':''].filter(Boolean).join(' · ')||'Ladestation',10,reg,281).map((l,n)=>({l,idx:n?null:i})))
-  const shown=side.slice(0,8)
-  group.push({h:190,paint:base=>{
-   pg.drawImage(pic,{x:40,y:base-158,width:168,height:168})
-   text(detail.photo?'Luftbild © swisstopo':'GPS-Plan',40,base-170,8,reg,muted)
-   text('STANDORTE',229,base,9,bold,muted)
-   shown.forEach(({l,idx},n)=>{
-    const h=base-22-n*20
-    if(idx!=null)pin('L'+(idx+1),238,h,blue)
-    text(l,254,h,10,reg,dark)
-   })
-  }})
-  for(const {l,idx} of side.slice(8))group.push({l:(idx!=null?'L'+(idx+1)+'   ':'')+l,z:10,f:reg,c:dark,h:17})
- }else group.push(...para('Standort im Plan noch offen',11,reg,muted,12))
+ if(!g.every(i=>j.st[i][6]===grounds[2])){
+  if(!m.missing.length)group.push({h:185,paint:base=>sketch(g,m,base)})
+  else group.push(...para('Skizze offen · Länge oder Breite fehlt bei '+ids(m.missing),11,reg,muted,12))
+ }
  for(const [l,v] of rows){
   let pair=[...para(l,10,bold,green,2),...para(v,11,reg,dark,6)]
   if(height(group)+height(pair)>611&&group.length>1){
