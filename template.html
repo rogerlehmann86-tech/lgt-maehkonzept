@@ -9,7 +9,7 @@
 #work .flag10{border:1px solid #cc2431;border-left:5px solid #cc2431;background:#fff1f1;padding:16px;border-radius:10px;margin-bottom:14px}
 #work .flag10 .tag:not(.ok){background:#b81620;color:white}
 #work details summary{cursor:pointer}
-.group11{background:#edf5f1;padding:12px 16px;border-radius:8px;margin-bottom:12px;font-size:14px}.group11 .flag10{margin-top:8px}</style>
+.group11{background:#edf5f1;padding:12px 16px;border-radius:8px;margin-bottom:12px;font-size:14px}.group11 .flag10{margin-top:8px}.mapChip{display:inline-flex;justify-content:center;align-items:center;font-size:12px;font-weight:700;min-width:24px;height:24px;border-radius:20px;padding:0 4px;margin:2px 5px 2px 0}</style>
 <header><img alt="LGT" style="background:white;padding:6px;width:160px" src="data:image/jpeg;base64,__LOGO__"><b>Mähkonzept</b><small id=status></small><div class=push></div><button onclick="cloud()">Supabase · Laden / Speichern</button><button onclick="openLibrary()">Bilder</button><button onclick="openNew()">+ Auftrag</button><button onclick="pick('backup')">Öffnen</button><button onclick="backup()">Sichern</button><button class=go onclick="exportPDF()">Dossier erstellen ↓</button></header>
 <main><div id=top></div><nav id=nav></nav><div id=work></div><div class=sub>LGT · Lehmann Gerätetechnik GmbH &nbsp; | &nbsp; Änderungen bleiben zunächst im Browser. Über «Supabase» online speichern. Über «Sichern» eine Auftragskopie inklusive Offerte herunterladen. Vertrauliche Kundendaten.</div></main>
 <dialog id=dlg></dialog><div id=msg></div>
@@ -337,9 +337,40 @@ function lawnOptions(v){
 function routeLabel(r){
  return r.type==='line'?'F'+(j.routes.filter(a=>a.type==='line').indexOf(r)+1):String(lawns().find(a=>a.route===r).num)
 }
+const areaColors=['#08794c','#f48224','#ffdb32','#ae356c','#008a91','#94582b','#96c93d','#b54441']
+const stationBlue='#154cb1',routeColor='#682693'
+const areaColor=n=>areaColors[(n-1)%areaColors.length]
+const darkText=n=>[1,2,6].includes((n-1)%areaColors.length)
+function chip(n,station=false){
+ return '<span class="mapChip" style="background:'+(station?stationBlue:areaColor(n))+';color:'+(station||!darkText(n)?'#fff':'#16191e')+'">'+(station?'L':'')+n+'</span>'
+}
+function unitSummary(){
+ const all=lawns()
+ return j.fleet.map((u,i)=>'<p class=sub><b>'+esc(unitTitle(i))+'</b><br>'+all.filter(a=>u.lawns.includes(a.key)).map(a=>chip(a.num)+esc(a.name)).join(' &nbsp; ')+(u.station==null?'':' &nbsp; '+chip(u.station+1,true)+esc(j.st[u.station][0]))+'</p>').join('')
+}
+// Find a label point inside a concave outline, away from its edges and holes.
+function labelPoint(rings){
+ const ring=rings[0],xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1])
+ const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y
+ let best=ring[0],score=-1
+ const steps=ring.length>500?10:22
+ for(let i=0;i<steps;i++)for(let k=0;k<steps;k++){
+  const p=[x+(i+.5)*w/steps,y+(k+.5)*h/steps]
+  if(pointInRing(p,ring)<0||rings.slice(1).some(r=>pointInRing(p,r)>=0))continue
+  let d=Infinity
+  for(const poly of rings)for(let m=0,n=poly.length-1;m<poly.length;n=m++){
+   const a=poly[n],b=poly[m],dx=b[0]-a[0],dy=b[1]-a[1]
+   const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)))
+   d=Math.min(d,(p[0]-a[0]-t*dx)**2+(p[1]-a[1]-t*dy)**2)
+  }
+  if(d>score){score=d;best=p}
+ }
+ return best
+}
+
 function lawnSummary(){
  const list=lawns()
- return '<div class=big>'+sumText(list)+'</div><p class=sub>'+(list.some(a=>a.size==null)?'Summe der bekannten Flächen':'Gesamte Mähfläche')+'</p>'+list.map(a=>'<div class=row><b>'+a.num+' · '+esc(a.name)+'</b><span>'+sizeText(a)+'</span></div><div class=sub>'+esc(care(a))+'</div><hr>').join('')+'<button onclick="go(7)">Arbeitsflächen bearbeiten</button><hr>'
+ return '<div class=big>'+sumText(list)+'</div><p class=sub>'+(list.some(a=>a.size==null)?'Summe der bekannten Flächen':'Gesamte Mähfläche')+'</p>'+list.map(a=>'<div class=row><b>'+chip(a.num)+esc(a.name)+'</b><span>'+sizeText(a)+'</span></div><div class=sub>'+esc(care(a))+'</div><hr>').join('')+'<button onclick="go(7)">Arbeitsflächen bearbeiten</button><hr>'
 }
 function lawnUI(){
  return `<section><div class=row><h2>Arbeitsflächen</h2><div class=bar><button onclick="addLawn()">+ Fläche ohne Plan</button><button class=go onclick="go(1);start(2)">+ Fläche zeichnen</button></div></div>
@@ -347,7 +378,7 @@ function lawnUI(){
  <div class=sub>Für ProSport schlagen wir einen Vollschnitt pro Tag vor, sofern die Datei keine Häufigkeit vorgibt. Leere Angaben zur Pflege entfallen im Dossier. Flächen ohne Mass zählen nicht zur Summe.</div></section>
  <div class=pair>${lawns().map((a,i)=>{
  const input=(k,label,val,example='',type='text')=>`<label>${label}<input data-lawn="${k}" type="${type}" ${type==='number'?'min="0" step="any" '+(k==='hours'?'max="24"':''):''} value="${esc(val)}" placeholder="${esc(example)}" onchange="changeLawn(${i},'${k}',this)"></label>`
- return `<section><div class=row><h3>Arbeitsfläche ${a.num}</h3><span class="tag ok">${a.source}</span></div>
+ return `<section><div class=row><h3>${chip(a.num)}Arbeitsfläche ${a.num}</h3><span class="tag ok">${a.source}</span></div>
  ${input('name','Bezeichnung',a.name)}
  ${input('size','Fläche in m²<span class=measured>'+(a.approx?' · aus Zeichnung berechnet':'')+'</span>',a.size==null?'':+a.size.toFixed(2),'Optional','number')}
  ${input('grade','Schnittqualität',a.grade,'z. B. ProSport')}
@@ -512,8 +543,8 @@ function fleetUI(){
  <label><input type=checkbox ${j.useFleet!==false?'checked':''} onchange="j.useFleet=this.checked;save();render()"> Zuordnung ins Dossier übernehmen</label>
  <div class=sub>Änderungen an Geräten oder Zuordnungen aktivieren die Ausgabe. Eigene Gerätetexte unter «Präsentation» bleiben als Ergänzung erhalten. Bitte auf Doppelungen prüfen.</div></section>
  <div class=pair>${j.fleet.map((u,i)=>`<section id="unit${i}" class="${u.lawns.length?'':'flag10'}"><div class=row><b>${esc(unitTitle(i))}</b><span class="tag ${u.lawns.length?'ok':''}">${esc(u.source)}${u.lawns.length?'':' · Ohne Fläche'}</span></div>
- <hr>${opts.map(([k,name],n)=>`<label><input type=checkbox ${u.lawns.includes(k)?'checked':''} onchange="assignLawn(${i},${n},this.checked)"> ${esc(name)}</label>`).join('')}
- <label>Ladestation (optional)<select class="${u.station==null&&!u.noStation?'needs-entry':''}" style="display:block;width:100%;margin-top:5px" onchange="assignStation(${i},this.value)"><option value="">Zuordnung offen</option><option value="none" ${u.noStation?'selected':''}>Keine Station nötig</option>${j.st.map((s,n)=>'<option value="'+n+'" '+(u.station===n?'selected':'')+'>'+esc(stationName(n))+'</option>').join('')}</select></label>
+ <hr>${opts.map(([k,name],n)=>`<label><input type=checkbox ${u.lawns.includes(k)?'checked':''} onchange="assignLawn(${i},${n},this.checked)"> ${chip(n+1)}${esc(name.replace(/^\d+ · /,''))}</label>`).join('')}
+ <label>${u.station==null?'':chip(u.station+1,true)}Ladestation (optional)<select class="${u.station==null&&!u.noStation?'needs-entry':''}" style="display:block;width:100%;margin-top:5px" onchange="assignStation(${i},this.value)"><option value="">Zuordnung offen</option><option value="none" ${u.noStation?'selected':''}>Keine Station nötig</option>${j.st.map((s,n)=>'<option value="'+n+'" '+(u.station===n?'selected':'')+'>'+esc(stationName(n))+'</option>').join('')}</select></label>
  <div class=row><button onclick="editUnit(${i})">Umbenennen</button><button onclick="removeUnit(${i})">Entfernen</button></div></section>`).join('')}</div>`
 }
 function openUnit(){
@@ -763,8 +794,8 @@ function heading(){$('top').innerHTML='<div class=row><div><div class=sub>Offert
 function go(i){placing=-1;editing=-1;tab=i;draw='';pts=[];focus=null;zoom=1;render()}
 function render(){if(!j){$('top').innerHTML='<section><h1>Mähkonzept</h1>Mit «Supabase» einen Auftrag laden, mit «+ Auftrag» eine Installation und die ERP-Offerte importieren oder eine Sicherung öffnen.</section>';$('nav').innerHTML=$('work').innerHTML='';return}upgrade(j);heading();$('nav').innerHTML=[0,1,7,6,2,3,4,5].map(i=>'<button class="'+(tab===i?'on':'')+'" onclick="go('+i+')">'+tabs[i]+'</button>').join('');let body='';
 if(tab===0||tab===1){body='<div class=grid><section><div class=row><h2>Situationsplan</h2>'+(tab?'<div><button onclick="scaleMap(1.5)">+</button> <button onclick="scaleMap(1/1.5)">−</button> <button onclick="zoom=1;focus=null;map()">Gesamt</button></div>':'<button onclick="go(1)">Plan bearbeiten →</button>')+'</div><div id=map></div><div class=sub id=credit></div></section><div>';
-if(!tab)body+=issueLinks()+'<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div>'+lawnSummary()+'<h3>Geräte und Flächen</h3>'+fleetLines().map(l=>'<p class=sub>'+esc(l)+'</p>').join('')+'<button onclick="go(6)">Geräte zuordnen</button>' +'<p class=sub>'+esc(refInfo(j.g))+'</p></section>'+(j.skipQuestions?'<section><h3>Klärungen übersprungen</h3><p>Das Dossier enthält den Hinweis zu den bauseitigen Leistungen.</p><button onclick="go(4)">Einstellung ändern</button></section>':'<section><h3>Nächste Klärungen</h3>'+j.q.filter(isOpenQuestion).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>');
-else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else {const access=routeAccess();body+=locList()+routeChoices(access)+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div>'+pathTarget(access,r)+'<button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Gelb zeigt Fahrwege, Grün die Arbeitsflächen. Ein Weg wird erkannt, wenn ein Ende höchstens 1 m von der Station entfernt liegt und das andere eindeutig in einer Arbeitsfläche liegt. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>'}body+='</div></div>'}
+if(!tab)body+=issueLinks()+'<section><div class=sub>'+esc(j.client||'Kunde noch offen')+'</div>'+lawnSummary()+'<h3>Geräte und Flächen</h3>'+unitSummary()+'<button onclick="go(6)">Geräte zuordnen</button>' +'<p class=sub>'+esc(refInfo(j.g))+'</p></section>'+(j.skipQuestions?'<section><h3>Klärungen übersprungen</h3><p>Das Dossier enthält den Hinweis zu den bauseitigen Leistungen.</p><button onclick="go(4)">Einstellung ändern</button></section>':'<section><h3>Nächste Klärungen</h3>'+j.q.filter(isOpenQuestion).slice(0,2).map(x=>'<p>'+esc(x.title)+'</p>').join('')+'<button onclick="go(4)">Alle Fragen bearbeiten</button></section>');
+else if(placing>=0)body+='<section><h2>L'+(placing+1)+' positionieren</h2><p>Im Plan den Standort für '+esc(j.st[placing][0])+' anklicken. Bestehende Fahrwege danach prüfen.</p><button onclick="go(3)">Zurück</button></section>';else {const access=routeAccess();body+=locList()+routeChoices(access)+'<section><h2>Zeichnen</h2><div class=bar><button class=go onclick="start(1)">+ Fahrweg</button><button onclick="start(2)">+ Arbeitsfläche</button></div><p class=sub>Start und weitere Punkte im Plan anklicken. Mit «Abschliessen» speichern. Ohne Zeichnung setzt ein Klick das Zoomzentrum.</p><div id=controls></div><hr>'+j.routes.map((r,i)=>'<div class=row><b>'+routeLabel(r)+' · '+esc(r.name)+'</b>'+(r.type==='line'?measure(r):sizeText(lawns().find(a=>a.route===r)))+'</div>'+pathTarget(access,r)+'<button onclick="editRoute('+i+')">Bearbeiten</button> <button onclick="if(confirm(\'Zeichnung löschen?\')){j.routes.splice('+i+',1);routeSave()}">Löschen</button><hr>').join('')+'<p class=sub>Violett gestrichelte Linien zeigen Fahrwege. Jede Arbeitsfläche hat eine eigene Farbe. Ein Weg wird erkannt, wenn ein Ende höchstens 1 m von der Station entfernt liegt und das andere eindeutig in einer Arbeitsfläche liegt. Zeichnungen sind Planungsangaben für das Dossier. Sie werden nicht an den Mäher übertragen.</p></section>'}body+='</div></div>'}
 if(tab===2)body='<div class=pair><section><h2>Titelseite</h2>'+['title','client','intro'].map((k,i)=>field(['Projekt','Auftraggeber','Untertitel'][i],k,j[k],i===2)).join('')+'<hr><button onclick="go(7)">Arbeitsflächen und Mähhäufigkeit bearbeiten</button></section><section><h2>Kundentexte</h2>'+['machines','quality','info','extra'].map((k,i)=>field(['Geräte und Aufteilung','Ergänzungen zum Mähziel','Weitere Informationen','Leistungsabgrenzung'][i],k,j[k],true)).join('')+'<p class=sub>Schnittqualität und Mähhäufigkeit werden je Arbeitsfläche erfasst. Eigene Texte hier ergänzen die Angaben im Dossier.</p></section></div>';
 if(tab===2)body=coverUI()+body+svcUI();if(tab===3)body=stationUI();
 if(tab===4)body=skipPanel()+(j.skipQuestions?'':'<p>Ignorierte Fragen zählen für diesen Auftrag nicht als offen und erscheinen nicht im Dossier. Deine Antworten bleiben gespeichert. Antworten bleiben intern, bis du «Im Dossier anzeigen» wählst. Nur bestätigte Antworten erscheinen im Kundendokument.</p><div class=pair>'+j.q.map(questionCard).join('')+'</div><button onclick="j.q.push({id:\'custom\'+Date.now(),title:\'\',a:\'\',ok:false,show:false});save();render();window.scrollTo(0,document.body.scrollHeight)">+ Frage hinzufügen</button>');
@@ -778,16 +809,58 @@ function editRoute(i){editing=i;draw=j.routes[i].type;pts=structuredClone(j.rout
 function start(i){editing=-1;draw=i===1?'line':'area';pts=[];map()}
 function finish(){if(pts.length<(draw==='line'?2:3))return note('Weitere Punkte setzen.');let name=prompt('Bezeichnung im Dossier',j.routes[editing]?.name||(draw==='line'?'Fahrweg '+(j.routes.filter(r=>r.type==='line').length+1):'Arbeitsfläche '+(lawns().length+1)));if(!name?.trim())return;name=name.trim();j.routes[editing<0?j.routes.length:editing]={name,p:pts,type:draw,pathKey:j.routes[editing]?.pathKey,lawnId:j.routes[editing]?.lawnId};routeSave()}
 function scaleMap(f){zoom=Math.max(1,Math.min(16,zoom*f));if(zoom===1)focus=null;map()}
-function svg(print=false){
-let points=areas().flatMap(a=>a.geometry.coordinates.flat()).concat(locs().map(a=>a.geometry.coordinates),j.routes.flatMap(r=>r.p)).map(xy),xs=points.map(a=>a[0]),ys=points.map(a=>a[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,S=Math.max(w,h,15)*1.24/(print?1:zoom),[X,Y]=(!print&&focus)||[x+w/2,y+h/2],u=X-S/2,v=Y-S/2,photo=!!ortho&&u>=-100&&v>=-100&&u+S<=1380&&v+S<=1380;
+function svg(print=false,detailGroup=null){
+let points=detailGroup?detailGroup.filter(i=>j.pos[i]).map(i=>xy(j.pos[i])):areas().flatMap(a=>a.geometry.coordinates.flat()).concat(locs().map(a=>a.geometry.coordinates),j.routes.flatMap(r=>r.p)).map(xy),xs=points.map(a=>a[0]),ys=points.map(a=>a[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,S=detailGroup?Math.max(108,Math.max(w,h)*1.55):Math.max(w,h,15)*1.24/(print?1:zoom),[X,Y]=(!print&&focus)||[x+w/2,y+h/2],u=X-S/2,v=Y-S/2,photo=!!ortho&&u>=-100&&v>=-100&&u+S<=1380&&v+S<=1380;
 let pt=p=>{let [a,b]=xy(p);return [(a-u)*900/S,(b-v)*900/S]},line=p=>p.map(pt).join(' '),s='<svg class="map" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900" style="height:auto"><rect width="900" height="900" fill="#e0ebe6"/>';
 if(photo)s+='<image x="'+(-u*900/S)+'" y="'+(-v*900/S)+'" width="'+(1280*900/S)+'" height="'+(1280*900/S)+'" href="data:image/jpeg;base64,'+ortho+'"/>';
-function marker(p,t,c){let [a,b]=pt(p);return '<rect x="'+(a-Math.max(21,String(t).length*6.7+7))+'" y="'+(b-21)+'" width="'+Math.max(42,String(t).length*13.4+14)+'" height="42" rx="21" fill="'+c+'" stroke="white" stroke-width="3"/><text x="'+a+'" y="'+(b+8)+'" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="22" fill="white">'+esc(t)+'</text>'}
-function center(p){return [0,1].map(i=>p.reduce((n,q)=>n+q[i],0)/p.length)}
-areas().forEach((a,i)=>{let p=a.geometry.coordinates;s+='<path d="'+p.map(z=>'M'+line(z)+' Z').join(' ')+'" fill-rule="evenodd" fill="#39d88d" fill-opacity=".26" stroke="'+(photo?'#8cffbf':'#107358')+'" stroke-width="4"/>'+marker(center(p[0].slice(0,-1)),i+1,'#0b5949')});
-for(let [i,r] of [...j.routes,...(!print&&draw?[{type:draw,p:pts}]:[])].entries()){if(!print&&draw&&editing===i)continue;let l=r.type==='line';s+='<'+(l?'polyline':'polygon')+' points="'+line(r.p)+'" stroke="'+(l?'#ffdb33':(photo?'#8cffbf':'#107358'))+'" stroke-width="6" fill="'+(l?'none':'#39d88d')+'" fill-opacity=".35"/>';if(i===j.routes.length)for(let p of pts){let [a,b]=pt(p);s+='<circle cx="'+a+'" cy="'+b+'" fill="white" r="6"/>'}else s+=marker(l?r.p[Math.floor(r.p.length/2)]:center(r.p),routeLabel(r),l?'#8c570a':'#0b5949')}
-const pins=new Map;for(const a of locs()){let pin=a.geometry.coordinates.join(',');if(!pins.has(pin))pins.set(pin,[]);pins.get(pin).push(a.index)}
-for(const list of pins.values())s+=marker(j.pos[list[0]],ids(list),'#134baa');
+const used=[],marks=[],leaders=[]
+function marker(p,t,c,ink='white',radius=23){
+ const [a,b]=pt(p),w=Math.max(radius,String(t).length*radius*.31+radius*.36)
+ let x=a,y=b
+ outer:for(let d=0;d<850;d+=radius*.72){
+  const count=d?16:1
+  for(let k=0;k<count;k++){
+   const u=a+d*Math.cos(2*Math.PI*k/count),v=b+d*Math.sin(2*Math.PI*k/count)
+   if(u<w+3||u>897-w||v<radius+3||v>897-radius)continue
+   if(used.some(m=>Math.abs(m.x-u)<m.w+w+4&&Math.abs(m.y-v)<m.radius+radius+4))continue
+   x=u;y=v;break outer
+  }
+ }
+ used.push({x,y,w,radius})
+ if(Math.hypot(x-a,y-b)>radius)leaders.push(`<path d="M${a} ${b}L${x} ${y}" stroke="white" stroke-width="7"/><path d="M${a} ${b}L${x} ${y}" stroke="${c}" stroke-width="4"/><circle cx="${a}" cy="${b}" r="6" stroke="white" stroke-width="2" fill="${c}"/>`)
+ marks.push(`<rect x="${x-w}" y="${y-radius}" width="${2*w}" height="${2*radius}" rx="${radius}" fill="${c}" stroke="white" stroke-width="3"/><text x="${x}" y="${y+radius*.34}" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="${radius*.98}" fill="${ink}">${esc(t)}</text>`)
+}
+const labelsForAreas=[],labelsForPaths=[]
+function paintArea(rings,n,label){
+ const color=areaColor(n),d=rings.map(z=>'M'+line(z)+' Z').join(' ')
+ s+='<path d="'+d+'" fill-rule="evenodd" fill="'+color+'" fill-opacity=".4" stroke="white" stroke-opacity=".7" stroke-width="6"/><path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="4"/>'
+ if(label&&!detailGroup)labelsForAreas.push([labelPoint(rings),n,color,darkText(n)?'#16191e':'white',25])
+}
+for(const [i,a] of areas().entries())paintArea(a.geometry.coordinates,i+1,true)
+for(const [i,r] of j.routes.entries()){
+ if(!print&&draw&&editing===i)continue
+ if(r.type==='area')paintArea([r.p],+routeLabel(r),true)
+}
+for(const [i,r] of [...j.routes,...(!print&&draw?[{type:draw,p:pts}]:[])].entries()){
+ if(!print&&draw&&editing===i)continue
+ const draft=i===j.routes.length
+ if(r.type==='line'&&r.p.length){
+  const p=line(r.p)
+  s+='<polyline points="'+p+'" stroke="white" fill="none" stroke-width="7" stroke-opacity=".85"/><polyline points="'+p+'" stroke="'+routeColor+'" fill="none" stroke-width="5" stroke-dasharray="12 6"/>'
+  if(!draft&&!detailGroup)labelsForPaths.push([r.p[Math.floor(r.p.length/2)],routeLabel(r),routeColor,'white',18])
+ }else if(draft&&r.p.length)paintArea([r.p],editing>=0?+routeLabel(j.routes[editing]):areas().length+j.routes.filter(a=>a.type==='area').length+1,false)
+ if(draft)for(const p of pts){const [a,b]=pt(p);s+='<circle cx="'+a+'" cy="'+b+'" fill="white" r="6"/>'}
+}
+const pins=new Map()
+for(const a of locs()){
+ if(detailGroup&&!detailGroup.includes(a.index))continue
+ const key=a.geometry.coordinates.join(',')
+ if(!pins.has(key))pins.set(key,[])
+ pins.get(key).push(a.index)
+}
+for(const group of pins.values())marker(j.pos[group[0]],ids(group),stationBlue,'white',detailGroup?39:22)
+for(const spec of [...labelsForAreas,...labelsForPaths])marker(...spec)
+s+=leaders.join('')+marks.join('')
 s+='<text x="22" y="40" font-family="Arial" fill="'+(photo?'white':'#12332c')+'" font-size="24">N ↑</text></svg>';if(!print)view={u,v,S};return {s,photo}}
 function snap(i){pts.push(locs()[i].geometry.coordinates.slice());map()}function map(){let {s,photo}=svg();$('map').innerHTML=s;$('credit').textContent=(photo?'Luftbild © swisstopo · ':'Schematischer GPS-Plan · ')+'L = Ladestation · Zahlen = Arbeitsflächen · F = Fahrwege';if(tab!==1)return;if(placing>=0){$('map').firstChild.onclick=e=>{let b=e.currentTarget.getBoundingClientRect();j.pos[placing]=gps([view.u+(e.clientX-b.left)*view.S/b.width,view.v+(e.clientY-b.top)*view.S/b.height]);placing=-1;stSave();note('Position gespeichert. Fahrwege bitte prüfen.')};return}
 $('controls').innerHTML=draw?(draw==='line'&&!pts.length?locs().map((a,i)=>'<button onclick="snap('+i+')">Start bei L'+(a.index+1)+'</button>').join(''):'')+'<p>'+pts.length+' Punkte · '+(draw==='line'?'Fahrweg':'Fläche')+'</p><div class=bar><button onclick="pts.pop();map()">Zurück</button><button class=go onclick="finish()">Abschliessen</button><button onclick="startCancel()">Abbrechen</button></div>':'';
@@ -807,7 +880,7 @@ function block(t,v){if(!v)return;room(58);body(t,16,bold,green);body(v,13);y-=16
 pg=d.addPage([595,842]);count++;rect(0,0,595,842,dark);const front=await pdfPicture();pg.drawImage(await d.embedJpg(front.data),{x:0,y:0,width:595,height:397});rect(0,748,595,94,white);pg.drawImage(img,{x:37,y:765,width:250,height:57});rect(0,744,595,4,light);text((open?'ENTWURF     /     ':'')+'Offerte '+j.n+'     /     Version '+j.rev,38,713,12,bold,white);let z=37;while(z>13&&[j.title,j.intro,j.client].reduce((n,t,i)=>n+lines(t,i?z*.55:z,i?reg:bold,513).length*(i?z*.72:z*1.2)+14,0)>275)z--;
 y=658;for(let [i,t] of [j.title,j.intro,j.client].entries()){let size=i?z*.55:z;for(let l of lines(t,size,i?reg:bold,513)){if(y<415)page('Projekt');text(l,38,y,size,i?reg:bold,count>1?dark:white);y-=size*1.24}y-=15}
 if(count===1&&front.source){const src=clean(front.source).slice(0,90),sz=Math.min(9,515/reg.widthOfTextAtSize(src,1)),width=reg.widthOfTextAtSize(src,sz);rect(566-width,8,width+14,19,dark);text(src,573-width,14,sz,reg,white)}
-const fields=lawns(),forest=rgb(.06,.35,.26),blue=rgb(.09,.3,.62),muted=rgb(.28,.32,.36),mist=rgb(.935,.95,.95)
+const fields=lawns(),forest=rgb(.06,.35,.26),blue=rgb(21/255,76/255,177/255),muted=rgb(.28,.32,.36),mist=rgb(.935,.95,.95)
 const maxArea=Math.max(1,...fields.map(a=>a.size||0))
 function fitText(str,x,baseline,width,size,font=reg,col=dark,right=false){
  let value=clean(str)
@@ -818,18 +891,19 @@ function fitText(str,x,baseline,width,size,font=reg,col=dark,right=false){
  const z=Math.min(size,width/Math.max(1,font.widthOfTextAtSize(value,1)))
  text(value,right?x-font.widthOfTextAtSize(value,z):x,baseline,z,font,col)
 }
-function pin(n,x,base,c){
+function areaInk(n){return rgb(...areaColor(n).slice(1).match(/../g).map(v=>parseInt(v,16)/255))}
+function pin(n,x,base,c,black=false){
  pg.drawCircle({x,y:base+3,size:8.5,color:c})
  const t=String(n)
- text(t,x-bold.widthOfTextAtSize(t,8)/2,base,8,bold,white)
+ const z=Math.min(8,14/bold.widthOfTextAtSize(t,1));text(t,x-bold.widthOfTextAtSize(t,z)/2,base+3-z*.35,z,bold,black?dark:white)
 }
 function graph(a,x,base,width){
- pin(a.num,x+9,base,forest)
+ pin(a.num,x+9,base,areaInk(a.num),darkText(a.num))
  fitText(a.name,x+24,base,width-108,12,bold)
  fitText(a.size==null?'ohne Mass':sizeText(a),x+width,base,78,11,bold,dark,true)
  if(a.size!=null){
   rect(x,base-12,width,5,mist)
-  if(a.size>0)rect(x,base-12,width*a.size/maxArea,5,forest)
+  if(a.size>0)rect(x,base-12,width*a.size/maxArea,5,areaInk(a.num))
  }
  const desc=[a.grade,a.freq].filter(Boolean).join('  ·  ')
  if(desc)fitText(desc,x,base-26,width,9.5,reg,muted)
@@ -838,31 +912,24 @@ page('Mähkonzept')
 const title=lines(j.title||'Arbeitsflächen',14,bold,515)
 text(title.length===1?title[0]:'Arbeitsflächen und Geräte',40,698,14,bold)
 let {s,photo}=svg(true)
-let im=new Image
-im.src=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}))
-await im.decode()
-let cv=document.createElement('canvas');cv.width=cv.height=1700
-cv.getContext('2d').drawImage(im,0,0,1700,1700)
-URL.revokeObjectURL(im.src)
-const mapImg=await d.embedJpg(cv.toDataURL('image/jpeg',.92))
+async function renderMap(s,size){
+ const im=new Image(),url=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}))
+ try{
+  im.src=url;await im.decode()
+  const cv=document.createElement('canvas');cv.width=cv.height=size
+  cv.getContext('2d').drawImage(im,0,0,size,size)
+  return await d.embedJpg(cv.toDataURL('image/jpeg',.94))
+ }finally{URL.revokeObjectURL(url)}
+}
+const mapImg=await renderMap(s,1700)
 pg.drawImage(mapImg,{x:40,y:402,width:277,height:277})
 const paths=j.routes.filter(r=>r.type==='line')
-text((photo?'Luftbild © swisstopo':'GPS-Plan')+'   /   Grün: Arbeitsflächen'+(paths.length?'   ·   Gelb: Fahrwege':''),40,389,8,reg,muted)
+text((photo?'Luftbild © swisstopo':'GPS-Plan')+'   /   Blau: Ladestationen'+(paths.length?'   ·   Violett: Fahrwege':''),40,389,8,reg,muted)
 text(fields.some(a=>a.size==null)?'BEKANNTE MÄHFLÄCHE':'MÄHFLÄCHE',337,669,10,bold,green)
 fitText(sumText(fields),337,638,218,26,bold)
 const first=fields.slice(0,4)
-first.forEach((a,i)=>graph(a,337,608-i*48,218))
-const stationLegend=clusters().map(group=>ids(group)+'  '+[...new Set(group.map(i=>j.st[i][0]).filter(Boolean))].join(', ')+(group.some(i=>!j.pos[i])?' (Standort offen)':'')).join('   /   ')
-const ly=608-first.length*48
-if(fields.length>4)text('Weitere Arbeitsflächen auf der Folgeseite',337,ly+2,9,bold,forest)
-const sy=ly-(fields.length>4?13:0)
-const stationText=lines(stationLegend,8.5,reg,217)
-text(stationText.length>1?'L   Ladestationen · siehe Übersicht':stationLegend,337,sy,8.5,bold,blue)
-const refText=refs().map(r=>r.geometry.coordinates.slice(0,2).reverse().map(x=>x.toFixed(6)).join(', ')).join(' / ')
-if(refText){
- fitText('EPOS   '+refText,337,sy-11,218,8.5,reg,muted)
- fitText(refInfo(j.g),337,sy-23,218,8.5,reg,muted)
-}
+first.forEach((a,i)=>graph(a,337,608-i*(first.length<=3?68:51),218))
+if(fields.length>4)text('Weitere Arbeitsflächen auf der Folgeseite',337,418,9,bold,forest)
 rect(40,374,515,1,mist)
 y=348
 function needSpace(h,title='Geräte und Einsatzbereiche'){
@@ -898,22 +965,46 @@ const byDevice=new Map(),byTime=new Map()
 for(const a of fields)if(a.hours!==''){
  const key=String(a.hours)
  if(!byTime.has(key))byTime.set(key,[])
- byTime.get(key).push(a.name)
+ byTime.get(key).push(a)
 }
-if(j.useFleet!==false)for(const [i,u] of j.fleet.entries()){
+if(j.useFleet!==false)for(const u of j.fleet){
  const which=fields.filter(a=>u.lawns.includes(a.key))
- const key=JSON.stringify([u.name,which.map(a=>a.key),u.station])
- if(!byDevice.has(key))byDevice.set(key,{name:u.name,which,station:u.station,count:0})
- byDevice.get(key).count++
+ const key=JSON.stringify([u.name,which.map(a=>a.key),u.station==null])
+ if(!byDevice.has(key))byDevice.set(key,{name:u.name,which,stations:[],count:0})
+ const item=byDevice.get(key);item.count++
+ if(u.station!=null&&!item.stations.includes(u.station))item.stations.push(u.station)
 }
-for(const {name,which,station,count:n} of byDevice.values()){
- const info=which.map(a=>a.num+' · '+a.name).join('   /   ')
- entry(/böschung|hang/i.test(info)?'grade':'device',n+' × '+(/^580 EPOS/i.test(name)?'Husqvarna Automower '+name:name),[info,station!=null?stationName(station):''].filter(Boolean).join('   /   '))
+function deviceRow(label,which,stations=[],time=false){
+ const left=lines(label,10,bold,191)
+ const middle=which.flatMap(a=>lines(a.name,10.5,reg,179).map((l,i)=>({l,n:i?null:a.num})))
+ const rows=Math.max(left.length,middle.length,Math.ceil(stations.length/4),1)
+ for(let i=0;i<rows;i++){
+  needSpace(i?20:Math.min(550,rows*20+6))
+  if(!i)rect(40,y+14,515,.8,mist)
+  if(left[i])text(left[i],40,y,10,bold,time?muted:dark)
+  if(middle[i]){
+   const {l,n}=middle[i]
+   if(n)pin(n,252,y,areaInk(n),darkText(n))
+   text(l,267,y,10.5,reg,dark)
+  }
+  if(time&&!i)text('pro Tag',462,y,10,reg,muted)
+  stations.slice(i*4,i*4+4).forEach((st,k)=>pin('L'+(st+1),469+k*24,y,blue))
+  y-=20
+ }
+ y-=8
+}
+if(byDevice.size){
+ text('GERÄT',40,y,8,bold,muted);text('ARBEITSFLÄCHE',243,y,8,bold,muted);text('LADESTATION',461,y,8,bold,muted);y-=25
+}
+for(const {name,which,stations,count:n} of byDevice.values()){
+ deviceRow(n+' × '+(/^580 EPOS/i.test(name)?'Husqvarna Automower '+name:name),which,stations.sort((a,b)=>a-b))
+}
+if(byTime.size){
+ needSpace(65)
+ text('VERFÜGBARE ZEIT INKL. LADEPAUSEN UND FAHRWEGEN',40,y,8,bold,muted);y-=24
+ for(const [hrs,which] of byTime)deviceRow(hrs+' h'+(which.length>1?' je Fläche':''),which,[],true)
 }
 if(j.machines&&(j.machines!==products(j.g)||j.useFleet===false))entry('device',j.machines,'')
-for(const [hrs,names] of byTime){
- entry('time',hrs+' h pro Tag'+(names.length>1?' je Fläche':''),names.join('   /   ')+'   ·   inkl. Ladepausen und Fahrwegen')
-}
 if(!byTime.size&&!byDevice.size&&!j.machines)entry('device','Arbeitsflächen',fields.map(a=>a.name).join(' / '))
 function notice(label,value){
  if(!value?.trim())return
@@ -963,12 +1054,12 @@ function paginate(title,blocks){
  for(let e=items.length;e>0;e=prev[e])pages.unshift(items.slice(prev[e],e))
  pages.forEach((list,i)=>{
   page(title+(pages.length>1?'   '+(i+1)+' / '+pages.length:''))
-  for(const row of list.flat()){text(row.l,40,y,row.z,row.f,row.c);y-=row.h}
+  for(const row of list.flat()){if(row.paint)row.paint(y);else text(row.l,40,y,row.z,row.f,row.c);y-=row.h}
  })
 }
 const details=[]
 function detail(t,v){if(v?.trim())details.push([...para(t,15,bold,green),...para(v,12,reg,dark,14)])}
-if(stationText.length>1)detail('Ladestationen',stationLegend)
+
 if(paths.length||fields.length>4){
  page('Situationsplan')
  pg.drawImage(mapImg,{x:47,y:177,width:500,height:500})
@@ -978,7 +1069,7 @@ if(paths.length||fields.length>4){
 if(paths.length&&paths.length<=3&&paths.every(r=>bold.widthOfTextAtSize(clean(r.name),11)<370)){
  for(const r of paths){text(routeLabel(r)+'   '+r.name+'   /   ca. '+measure(r),47,y,11,bold);y-=18}
 }else if(paths.length)detail('Fahrwege',paths.map(r=>routeLabel(r)+'   '+r.name+'   /   ca. '+measure(r)).join('\n'))
-if(refs().length>1)detail('EPOS-Referenzstation',[refText,refInfo(j.g)].filter(Boolean).join('\n'))
+
 for(const a of fields){
  if(bold.widthOfTextAtSize(clean(a.name),9)>110||reg.widthOfTextAtSize(clean([a.grade,a.freq].filter(Boolean).join(' · ')),8.5)>215)detail('Arbeitsfläche '+a.num,[a.name,sizeText(a),care(a)].filter(Boolean).join('   /   '))
 }
@@ -995,16 +1086,32 @@ if(j.services.length){
 const builds=[]
 for(const g of clusters()){
  const rows=stationRows(g)
- if(!rows.length)continue
+ const placed=g.filter(i=>j.pos[i])
+ if(!rows.length&&!placed.length)continue
  let group=[...para(titleFor(g),17,bold,green,10)]
+ if(placed.length){
+  const detail=svg(true,g),pic=await renderMap(detail.s,950)
+  const side=g.flatMap(i=>lines([j.st[i][0],!j.pos[i]?'Standort offen':''].filter(Boolean).join(' · ')||'Ladestation',10,reg,281).map((l,n)=>({l,idx:n?null:i})))
+  const shown=side.slice(0,8)
+  group.push({h:190,paint:base=>{
+   pg.drawImage(pic,{x:40,y:base-158,width:168,height:168})
+   text(detail.photo?'Luftbild © swisstopo':'GPS-Plan',40,base-170,8,reg,muted)
+   text('STANDORTE',229,base,9,bold,muted)
+   shown.forEach(({l,idx},n)=>{
+    const h=base-22-n*20
+    if(idx!=null)pin('L'+(idx+1),238,h,blue)
+    text(l,254,h,10,reg,dark)
+   })
+  }})
+  for(const {l,idx} of side.slice(8))group.push({l:(idx!=null?'L'+(idx+1)+'   ':'')+l,z:10,f:reg,c:dark,h:17})
+ }else group.push(...para('Standort im Plan noch offen',11,reg,muted,12))
  for(const [l,v] of rows){
-  let pair=[...para(l,10,bold,green,3),...para(v,12,reg,dark,10)]
-  if(height(group)+height(pair)>585&&group.length>1){
+  let pair=[...para(l,10,bold,green,2),...para(v,11,reg,dark,6)]
+  if(height(group)+height(pair)>611&&group.length>1){
    builds.push(group);group=para(titleFor(g)+' (Fortsetzung)',16,bold,green,10)
   }
   group.push(...pair)
  }
-
  group.at(-1).h+=12;builds.push(group)
 }
 paginate('Bauanweisungen',builds)
