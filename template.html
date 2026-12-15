@@ -122,6 +122,19 @@ function changeGap(i,input){
  j.gaps[layoutKey(g)]=n
  changeLayout(i,across(g)?'width':'length')
 }
+function marginKey(g){return layoutKey(g)||j.stationKeys[g[0]]}
+function outerMargin(g){
+ const n=j.margins?.[marginKey(g)]
+ return Number.isFinite(n)&&n>=0?n:10
+}
+function changeMargin(i,input){
+ const g=clusters().find(a=>a[0]===i)
+ if(!g)return
+ const n=metric(input.value,11)
+ if(n==null){input.value=outerMargin(g);return note('Aussenabstand in cm ab 0 eingeben.')}
+ j.margins[marginKey(g)]=n
+ reset(['power','charge']);save();heading();$('overview').innerHTML=stationOverview()
+}
 function dimensions(g){
  let sum=0,missing=[],length=0,width=0
  const side=across(g)
@@ -135,7 +148,8 @@ function dimensions(g){
  const gap=spacing(g)
  if(side)width+=gap*(g.length-1)
  else length+=gap*(g.length-1)
- return {length,width,side,sum,gap,missing}
+ const margin=outerMargin(g)
+ return {length:length+2*margin,width:width+2*margin,side,sum,gap,missing,margin}
 }
 function footprint(g){
  const {length,width,side,sum,gap,missing}=dimensions(g)
@@ -143,9 +157,9 @@ function footprint(g){
  const area=n=>(n/10000).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:4})+' m²'
  if(missing.length)return 'Teilfläche '+area(sum)+' · ohne '+ids(missing)+' (keine Gesamtmasse)'
  const full=length*width
- return 'Länge '+formatN(length)+' cm × Breite '+formatN(width)+' cm · '+area(full)+(g.length>1?'\n'+g.length+' Stationen '+(side?'nebeneinander':'hintereinander')+(gap?' mit '+formatN(gap)+' cm Abstand':' ohne Zwischenraum'):'')+(Math.abs(full-sum)>0.000001?'\nSumme der Einzelflächen '+area(sum):'')
+ return 'Länge '+formatN(length)+' cm × Breite '+formatN(width)+' cm · '+area(full)+'\nAussenabstand rundum '+formatN(outerMargin(g))+' cm'+(g.length>1?'\n'+g.length+' Stationen '+(side?'nebeneinander':'hintereinander')+(gap?' mit '+formatN(gap)+' cm Abstand':' ohne Zwischenraum'):'')+(Math.abs(full-sum)>0.000001?'\nSumme der Einzelflächen '+area(sum):'')
 }
-function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><label>Abstand zwischen Stationen (cm)<input type=number style="width:110px" min=0 step=any value="'+spacing(g)+'" onchange="changeGap('+g[0]+',this)"></label><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'</div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
+function stationOverview(){return clusters().map(g=>'<div style="border-top:1px solid #ddd;padding:16px 0"><div class=row><b>'+titleFor(g)+'</b>'+(g.length>1?'<select aria-label="Anordnung '+ids(g)+'" onchange="changeLayout('+g[0]+',this.value)"><option value="width">Nebeneinander · Breiten addieren</option><option value="length" '+(!across(g)?'selected':'')+'>Hintereinander · Längen addieren</option></select><label>Abstand zwischen Stationen (cm)<input type=number style="width:110px" min=0 step=any value="'+spacing(g)+'" onchange="changeGap('+g[0]+',this)"></label><button onclick="ungroup('+g[0]+')">Gruppe auflösen</button>':'')+'<label>Aussenabstand rundum (cm)<input type=number style="width:110px" min=0 step=any value="'+outerMargin(g)+'" onchange="changeMargin('+g[0]+',this)"></label></div>'+[...utilityRows(g),['Untergrund',footprint(g)]].filter(r=>r[1]).map(([l,v])=>'<div style="white-space:pre-line;margin-top:10px"><b>'+esc(l)+'</b> &nbsp; '+esc(v)+'</div>').join('')+'</div>').join('')}
 function stationField(i,k){
  if(k===6)return groundSelect(i)+groundHint(i)
  const attr={3:'list="socketTypes" placeholder="z. B. IP55"',10:'list="socketQty" inputmode="numeric" placeholder="z. B. 1"',11:'inputmode="decimal" placeholder="z. B. 1,5"',7:'inputmode="decimal"',8:'inputmode="decimal"'}
@@ -295,7 +309,7 @@ function groundHint(i){
  return '<button onclick="go(4)" class="'+(isOpenQuestion(q)?'needs-entry':'')+'">'+(q.ignored?'Zuständigkeit ignoriert':q.ok?'Zuständigkeit geklärt':'Zuständigkeit klären →')+'</button>'
 }
 function stationUI(){
- return stationAlerts()+'<datalist id=socketTypes><option value="Einzeldose 230V IP55"><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Die Bauangaben werden innerhalb einer Gruppe automatisch abgeglichen. Gerät, Name und Standort bleiben je Station erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse gelten für eine durchgehende rechteckige Fläche ohne Zwischenräume. Strombedarf je Station in Ampere eingeben. Die Vorsicherung erscheint als Planungswert in den Bauanweisungen im PDF.</p></section>'+
+ return stationAlerts()+'<datalist id=socketTypes><option value="Einzeldose 230V IP55"><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Die Bauangaben werden innerhalb einer Gruppe automatisch abgeglichen. Gerät, Name und Standort bleiben je Station erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse enthalten die Zwischenräume und den Aussenabstand an allen vier Seiten. Beide Abstände sind separat einstellbar. Strombedarf je Station in Ampere eingeben. Die Vorsicherung erscheint als Planungswert in den Bauanweisungen im PDF.</p></section>'+
  j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button class="'+(j.pos[i]?'':'needs-entry')+'" onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div>'+stationUnits(i)+'<div id="groupInfo'+i+'">'+groupNote(i)+'</div><p class=sub>Rot hinterlegte Felder sind noch offen. Mit «Entfällt» lässt du ein leeres Feld im Dossier weg. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+order.map(k=>'<div>'+stationField(i,k)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
 }
 
@@ -325,15 +339,34 @@ function drawnSize(r){
  const p=r.p.map(xy),s=.597164*Math.cos(r.p[0][1]*Math.PI/180)
  return Math.abs(p.reduce((v,[x,y],i)=>{const [u,w]=p[(i+1)%p.length];return v+x*w-y*u},0))*s*s/2
 }
+function windowMinutes(start,end){
+ const valid=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s)
+ const t=s=>60*Number(s.slice(0,2))+Number(s.slice(3))
+ if(!valid(start)||!valid(end)||start===end)return null
+ return (t(end)-t(start)+1440)%1440
+}
+function timeLabel(a){
+ if(a.duration==null)return a.hours===''?'':a.hours+' h'
+ const mins=a.duration%60
+ return a.start+'–'+a.end+' Uhr · '+Math.floor(a.duration/60)+' h'+(mins?' '+mins+' min':'')
+}
+function windowHint(a){
+ if(!a.start&&!a.end)return 'Optional. Mit Beginn und Ende wird die Dauer automatisch berechnet.'
+ if(!a.duration)return '<b role="alert" style="color:#ae1320">'+(a.start===a.end?'Beginn und Ende müssen verschieden sein.':'Bitte beide Uhrzeiten eingeben.')+' Bis dahin gilt die bisherige Stundenangabe.</b>'
+ const diff=a.original!==''&&Math.round(num(a.original)*60)!==a.duration
+ return '<b>'+timeLabel(a)+'</b>'+(a.end<a.start?' · bis zum Folgetag':'')+(diff?'<br><b role="alert" style="color:#ae1320">Abweichung von der JSON-Vorgabe ('+esc(a.original)+' h). Im Dossier gilt das Mähfenster.</b>':'')
+}
 function lawns(v=j){
  const out=[]
  function add(key,name,source,size,p={},route=null,manual=null){
   const edit=v.lawnData?.[key]||{},num=out.length+1
   const grade=edit.grade??p.cuttingQuality??''
   const freq=edit.freq??p.cuttingFrequency??p.mowingFrequency??(grade==='ProSport'?'1 Vollschnitt pro Tag':'')
-  const hours=edit.hours??p.availableHoursToCutPerDay??''
+  const original=p.availableHoursToCutPerDay??''
+  const start=edit.start||'',end=edit.end||'',duration=windowMinutes(start,end)
+  const hours=duration==null?(edit.hours??original):+(duration/60).toFixed(4)
   const area=edit.size??size
-  out.push({key,num,name:name?.trim()||'Arbeitsfläche '+num,source,route,manual,grade,freq,hours,
+  out.push({key,num,name:name?.trim()||'Arbeitsfläche '+num,source,route,manual,grade,freq,hours,original,start,end,duration,
    size:area==null||area===''?null:+area,approx:!!route&&edit.size==null,raw:size,edit})
  }
  areas(v.g).forEach((a,i)=>add(lawnKey(a,i),v.names[i],'JSON',+a.properties.size,a.properties))
@@ -349,7 +382,11 @@ function sumText(list){
  const known=list.filter(a=>a.size!=null)
  return known.length?(known.some(a=>a.approx)?'ca. ':'')+fmt(known.reduce((s,a)=>s+a.size,0))+' m²':'ohne Mass'
 }
-function care(a){return [a.grade,a.freq,a.hours!==''?a.hours+' h pro Tag verfügbar':''].filter(Boolean).join(' · ')}
+function care(a,split=false){
+ const goals=[a.grade,a.freq].filter(Boolean).join(' · ')
+ const time=a.duration?'Mähfenster '+timeLabel(a)+' pro Tag':a.hours!==''?timeLabel(a)+' pro Tag verfügbar':''
+ return [goals,time].filter(Boolean).join(split&&a.duration?'\n':' · ')
+}
 function lawnOptions(v){
  return lawns(v).map(a=>[a.key,a.num+' · '+a.name+(a.size==null?'':' ('+sizeText(a)+')')])
 }
@@ -396,12 +433,14 @@ function lawnUI(){
  <p>Die JSON liefert Vorschläge. Hier kannst du die Angaben für diesen Auftrag ändern. Das Zeitfenster umfasst auch Fahrten und Ladepausen.</p>
  <div class=sub>Für ProSport schlagen wir einen Vollschnitt pro Tag vor, sofern die Datei keine Häufigkeit vorgibt. Leere Angaben zur Pflege entfallen im Dossier. Flächen ohne Mass zählen nicht zur Summe.</div></section>
  <div class=pair>${lawns().map((a,i)=>{
- const input=(k,label,val,example='',type='text')=>`<label>${label}<input data-lawn="${k}" type="${type}" ${type==='number'?'min="0" step="any" '+(k==='hours'?'max="24"':''):''} value="${esc(val)}" placeholder="${esc(example)}" onchange="changeLawn(${i},'${k}',this)"></label>`
+ const input=(k,label,val,example='',type='text')=>`<label>${label}<input data-lawn="${k}" ${k==='hours'&&a.duration?'readonly':''} type="${type}" ${type==='number'?'min="0" step="any" '+(k==='hours'?'max="24"':''):''} value="${esc(val)}" placeholder="${esc(example)}" onchange="changeLawn(${i},'${k}',this)"></label>`
  return `<section><div class=row><h3>${chip(a.num)}Arbeitsfläche ${a.num}</h3><span class="tag ok">${a.source}</span></div>
  ${input('name','Bezeichnung',a.name)}
  ${input('size','Fläche in m²<span class=measured>'+(a.approx?' · aus Zeichnung berechnet':'')+'</span>',a.size==null?'':+a.size.toFixed(2),'Optional','number')}
  ${input('grade','Schnittqualität',a.grade,'z. B. ProSport')}
  ${input('freq','Mähhäufigkeit / Ziel',a.freq,'z. B. 3 Schnitte pro Woche')}
+ <div class=pair>${input('start','Mähfenster von',a.start,'','time')}${input('end','Bis',a.end,'','time')}</div>
+ <p class=sub data-window aria-live="polite">${windowHint(a)}</p>
  ${input('hours','Verfügbare Stunden pro Tag',a.hours,'Optional','number')}
  <p class=sub>${j.fleet.map((u,n)=>u.lawns.includes(a.key)?esc(unitTitle(n)):'').filter(Boolean).join(', ')||'Noch kein Gerät zugeordnet'}</p>
  <div class=bar><button onclick="go(6)">Geräte zuordnen</button><button onclick="resetLawn(${i})">Vorgaben zurücksetzen</button>
@@ -430,6 +469,13 @@ function changeLawn(i,k,el){
  }
  updateAreaQuestions(i,a);reset(['devices']);save();heading()
  const now=lawns()[i]
+ if(k==='start'||k==='end'){
+  const section=el.closest?.('section')
+  const field=section?.querySelector('[data-lawn="hours"]')
+  if(field){field.value=now.hours;field.readOnly=!!now.duration}
+  const hint=section?.querySelector('[data-window]')
+  if(hint)hint.innerHTML=windowHint(now)
+ }
  if(k==='grade'&&now.freq!==a.freq){
   const freq=el.closest?.('section')?.querySelector('[data-lawn="freq"]')
   if(freq)freq.value=now.freq
@@ -442,7 +488,7 @@ function changeLawn(i,k,el){
 }
 function resetLawn(i){
  const a=lawns()[i]
- if(!confirm('Vorgaben für '+a.name+' wiederherstellen? Eigene Angaben zur Pflege und Grösse werden entfernt. Bei JSON-Flächen wird auch der ursprüngliche Name übernommen.'))return
+ if(!confirm('Vorgaben für '+a.name+' wiederherstellen? Eigene Angaben zu Mähfenster, Pflege und Grösse werden entfernt. Bei JSON-Flächen wird auch der ursprüngliche Name übernommen.'))return
  delete j.lawnData[a.key]
  if(areas()[i])j.names[i]=areas()[i].properties.name
  updateAreaQuestions(i,a);reset(['devices']);save();render()
@@ -578,6 +624,7 @@ function upgrade(v){
  initFleet(v)
  v.arrangement??={}
  v.gaps??={}
+ v.margins??={}
  for(const [i,s] of v.st.entries()){
   if(s.length<12){
    let old=(s[3]||'').trim(),match=old.match(/^(\d+)\s*(?:x|×|Stk\.?)\s*(.+)$/i)
@@ -983,7 +1030,7 @@ if(y<160){page('Geräte und Einsatzbereiche');y=688}
 else{text('Geräte und Einsatzbereiche',40,y,17,bold);y-=32}
 const byDevice=new Map(),byTime=new Map()
 for(const a of fields)if(a.hours!==''){
- const key=String(a.hours)
+ const key=timeLabel(a)
  if(!byTime.has(key))byTime.set(key,[])
  byTime.get(key).push(a)
 }
@@ -1022,7 +1069,7 @@ for(const {name,which,stations,count:n} of byDevice.values()){
 if(byTime.size){
  needSpace(65)
  text('VERFÜGBARE ZEIT INKL. LADEPAUSEN UND FAHRWEGEN',40,y,8,bold,muted);y-=24
- for(const [hrs,which] of byTime)deviceRow(hrs+' h'+(which.length>1?' je Fläche':''),which,[],true)
+ for(const [hrs,which] of byTime)deviceRow(hrs+(which.length>1?' je Fläche':''),which,[],true)
 }
 if(j.machines&&!byDevice.size)entry('device',j.machines,'')
 if(!byTime.size&&!byDevice.size&&!j.machines)entry('device','Arbeitsflächen',fields.map(a=>a.name).join(' / '))
@@ -1086,7 +1133,7 @@ if(paths.length||fields.length>4){
  text((photo?'Luftbild © swisstopo':'GPS-Plan')+'   /   Zahlen: Arbeitsflächen    L: Ladestationen    F: Fahrwege',47,156,10,reg,muted)
  y=130
 }
-for(const a of fields)detail('Arbeitsfläche '+a.num,[a.name,sizeText(a),care(a)].filter(Boolean).join('   /   '))
+for(const a of fields)detail('Arbeitsfläche '+a.num,[a.name,sizeText(a),care(a,true)].filter(Boolean).join('   /   '))
 detail('Ladestationen',j.st.map((_,i)=>stationName(i)+(j.pos[i]?'':'   /   Standort offen')).join('\n'))
 const access=routeAccess()
 detail('Fahrwege',paths.map(r=>{
@@ -1121,19 +1168,20 @@ function sketch(g,m,base){
  const label=(side?'Länge ':'Breite ')+cm(depth)
  pg.drawText(clean(label),{x:x-13,y:b+h/2-bold.widthOfTextAtSize(clean(label),9)/2,font:bold,size:9,color:dark,rotate:PDFLib.degrees(90)})
  rect(x,b,w,h,rgb(.84,.87,.89))
- let offset=0
+ const edge=m.margin*scale
+ let offset=edge
  for(const i of g){
   const span=metric(j.st[i][side?8:7],side?8:7)*scale
   const d=metric(j.st[i][side?7:8],side?7:8)*scale
   const left=x+offset,mid=left+span/2
-  pg.drawRectangle({x:left,y:b,width:span,height:d,color:rgb(.93,.96,1),borderWidth:.7,borderColor:blue})
-  if(span>=19&&d>=19)pin('L'+(i+1),mid,b+d/2-3,blue)
+  pg.drawRectangle({x:left,y:b+edge,width:span,height:d,color:rgb(.93,.96,1),borderWidth:.7,borderColor:blue})
+  if(span>=19&&d>=19)pin('L'+(i+1),mid,b+edge+d/2-3,blue)
   else if(span>=12)center('L'+(i+1),mid,b-11,7,blue)
   offset+=span+gap*scale
  }
  for(const [a,c,A,C] of [[x,b,x+w,b],[x,b+h,x+w,b+h],[x,b,x,b+h],[x+w,b,x+w,b+h]])line(a,c,A,C,dark,1)
  const caption=[...new Set(g.map(i=>j.st[i][6]))].filter(Boolean).join(' / ')||'Stationsfläche'
- fitText(caption+'   ·   '+(g.length>1?(g.length-1)+' × '+cm(gap)+' Abstand   ·   ':'')+formatN(length*width/10000)+' m²',40,base-166,510,11,bold,muted)
+ fitText(caption+'   ·   Rand '+cm(m.margin)+'   ·   '+(g.length>1?(g.length-1)+' × '+cm(gap)+' Abstand   ·   ':'')+formatN(length*width/10000)+' m²',40,base-166,510,11,bold,muted)
 }
 const builds=[]
 for(const g of clusters()){
