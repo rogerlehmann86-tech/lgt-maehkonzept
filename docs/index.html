@@ -855,7 +855,58 @@ function issueLinks(){
 function refInfo(g){return refs(g).length&&stations(g).length?'Abstand zur ersten Ladestation ca. '+(dist(refs(g)[0].geometry.coordinates,stations(g)[0].geometry.coordinates)/1000).toFixed(2).replace('.',',')+' km.':''}
 function make(n,g,pdf,gn,pn){return {n,g,pdf,gn,pn,title:g.project?.name||'Mähkonzept',client:g.project?.customer?.companyName||'',intro:'Automatisierte Rasenpflege',machines:products(g),quality:'',info:'',extra:'',names:areas(g).map(a=>a.properties.name),routes:[],st:Array.from({length:Math.max(1,stations(g).length)},(_,i)=>['Ladestation '+(i+1),...Array(11).fill('')]),q:questions(g),rev:1}}
 function sample(){return null}
-function save(){preserveGround(j);if(j&&(!j.stationKeys||j.stationKeys.length!==j.st.length))upgrade(j);if(!db){$('status').textContent='Nur im Speicher – bitte sichern';return}let t=db.transaction('jobs','readwrite');t.objectStore('jobs').put(j);t.oncomplete=()=>$('status').textContent='Lokal gespeichert';t.onabort=()=>alert('Speichern fehlgeschlagen. Bitte Auftrag sichern.')}
+let localQueue=Promise.resolve(),localWarned=false,saveSeq=0;
+function disconnectLocal(conn){
+ if(db===conn)db=null;
+ conn.close()
+}
+function openLocal(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open('lgt-maehkonzept1-'+auth.user.id,1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('jobs',{keyPath:'n'});
+  req.onerror=()=>reject(req.error);
+  req.onsuccess=()=>{
+   const conn=db=req.result;
+   conn.onclose=()=>{if(db===conn)db=null};
+   conn.onversionchange=()=>disconnectLocal(conn);
+   resolve(conn)
+  }
+ })
+}
+function localJob(method,value){
+ const run=localQueue.then(async()=>{
+  for(let attempt=0;attempt<2;attempt++){
+   const conn=db||await openLocal();
+   try{
+    return await new Promise((resolve,reject)=>{
+     const tx=conn.transaction('jobs',method==='getAll'?'readonly':'readwrite');
+     tx.onabort=()=>reject(tx.error||new DOMException('Abbruch','AbortError'));
+     const store=tx.objectStore('jobs');
+     const req=method==='getAll'?store.getAll():store[method](value);
+     tx.oncomplete=()=>resolve(req.result)
+    })
+   }catch(err){
+    if(attempt||!['InvalidStateError','AbortError','UnknownError'].includes(err.name))throw err;
+    disconnectLocal(conn)
+   }
+  }
+ });
+ localQueue=run.catch(()=>{});
+ return run
+}
+function save(){
+ if(!j)return;
+ preserveGround(j);
+ if(!j.stationKeys||j.stationKeys.length!==j.st.length)upgrade(j);
+ const target=j,seq=++saveSeq;
+ $('status').textContent='Speichere lokal …';
+ localJob('put',target).then(()=>{
+  if(j===target&&seq===saveSeq){localWarned=false;$('status').textContent='Lokal gespeichert'}
+ },()=>{
+  if(j===target&&seq===saveSeq)$('status').textContent='Lokal nicht gespeichert – bitte sichern';
+  if(!localWarned){localWarned=true;alert('Auftrag '+target.n+' konnte lokal nicht gespeichert werden. Bitte über «Sichern» eine Kopie herunterladen, bevor du den Tab schliesst.')}
+ })
+}
 const endpoint='https://mvjlmubyyfckzxepixil.supabase.co',key='sb_publishable_UCNGucvzQgq3kmZtxo-Bpw_JiPDplZM';
 let auth=null,remote=[];
 async function api(path,method='GET',data){
@@ -866,11 +917,11 @@ async function api(path,method='GET',data){
 async function cloud(){
  const d=$('dlg');if(!d.open)d.showModal();
  if(!endpoint){d.innerHTML='<p>Supabase ist noch nicht eingerichtet. Lokales Speichern und Sicherungen sind verfügbar.</p><button onclick="this.closest(\'dialog\').close()">OK</button>';return}
- if(!auth){d.innerHTML='<h2>LGT Mähkonzept</h2><p>Mit deinem Zugang zum Rechnungstool anmelden.</p><form id=signin><label>E-Mail<input id=mail type=email autocomplete=username required></label><label>Passwort<input id=pw type=password autocomplete=current-password required></label><button class=go>Anmelden</button> <button type=button onclick="this.closest(\'dialog\').close()">Schliessen</button></form>';$('signin').onsubmit=async e=>{e.preventDefault();try{auth=await api('/auth/v1/token?grant_type=password','POST',{email:$('mail').value,password:$('pw').value});let staff=await api('/rest/v1/lgt_staff?select=active&active=eq.true');if(!staff.length)throw Error('Kein aktiver LGT-Zugang.');init();cloud()}catch(e){auth=null;alert(e.message)}};return}
+ if(!auth){d.innerHTML='<h2>LGT Mähkonzept</h2><p>Mit deinem Zugang zum Rechnungstool anmelden.</p><form id=signin><label>E-Mail<input id=mail type=email autocomplete=username required></label><label>Passwort<input id=pw type=password autocomplete=current-password required></label><button class=go>Anmelden</button> <button type=button onclick="this.closest(\'dialog\').close()">Schliessen</button></form>';$('signin').onsubmit=async e=>{e.preventDefault();try{auth=await api('/auth/v1/token?grant_type=password','POST',{email:$('mail').value,password:$('pw').value});let staff=await api('/rest/v1/lgt_staff?select=active&active=eq.true');if(!staff.length)throw Error('Kein aktiver LGT-Zugang.');await init();cloud()}catch(e){auth=null;alert(e.message)}};return}
  d.innerHTML='<p>Lade Aufträge …</p><button onclick="this.closest(\'dialog\').close()">Schliessen</button>';
  try{remote=await api('/rest/v1/lgt_maehkonzepte?select=nummer,projekt,stand&order=nummer.desc');
  d.innerHTML='<h2>Meine Aufträge</h2><p>'+esc(auth.user.email)+'</p><p>Speichern überträgt den aktuellen Auftrag inklusive Offerte. Lokale Kopien bleiben nach dem Abmelden im Browser.</p>'+(j?'<button class=go onclick="pushJob()">Auftrag '+esc(j.n)+' in Supabase speichern</button>':'')+'<hr>'+jobList()+'<hr><button onclick="location.reload()">Abmelden</button> <button onclick="this.closest(\'dialog\').close()">Schliessen</button>'
- }catch(e){alert(e.message);location.reload()}
+ }catch(e){d.close();alert(e.message+' Bitte vor dem Neuladen den Auftrag über «Sichern» herunterladen.')}
 }
 async function pushJob(){
  try{
@@ -913,12 +964,7 @@ async function eraseJob(i,k){
    if(await api('/rest/v1/rpc/lgt_maeh_loeschen','POST',{nr:n,bisher:rec.stand})!==true)throw Error('Angebot inzwischen geändert oder nicht mehr verfügbar. Bitte Liste prüfen.')
    removed=true
   }
-  if(db)await new Promise((resolve,reject)=>{
-   const t=db.transaction('jobs','readwrite')
-   t.oncomplete=resolve
-   t.onabort=()=>reject(Error('Lokale Kopie konnte nicht gelöscht werden.'))
-   t.objectStore('jobs').delete(n)
-  })
+  try{await localJob('delete',n)}catch{throw Error('Lokale Kopie konnte nicht gelöscht werden.')}
   jobs=jobs.filter(v=>v.n!==n)
   if(j?.n===n){j=jobs[0]||null;$('status').textContent='';go(0)}
   d.close();note('Angebot '+n+' gelöscht.')
@@ -1141,7 +1187,12 @@ async function removePhoto(i){
  try{await api(libPath+'?id=eq.'+libraryView[i].id,'DELETE');libReady=false;await openLibrary()}catch(e){alert(e.message)}
 }
 
-function init(){document.querySelectorAll('header button').forEach(b=>b.hidden=false);let r=indexedDB.open('lgt-maehkonzept1-'+auth.user.id,1);r.onupgradeneeded=()=>r.result.createObjectStore('jobs',{keyPath:'n'});r.onerror=()=>{jobs=[];j=null;render()};r.onsuccess=()=>{db=r.result;let a=db.transaction('jobs').objectStore('jobs').getAll();a.onsuccess=()=>{jobs=a.result;j=jobs[0];if(!j){jobs=[];j=null}else $('status').textContent='Lokal gespeichert';render()}}}
+async function init(){
+ try{jobs=await localJob('getAll');j=jobs[0]||null;if(j)$('status').textContent='Lokal gespeichert'}
+ catch{jobs=[];j=null;$('status').textContent='Lokale Aufträge nicht verfügbar – bitte sichern'}
+ document.querySelectorAll('header button').forEach(b=>b.hidden=false);
+ render()
+}
 function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 function backup(){if(!j)return openNew();download(new Blob([JSON.stringify(j)],{type:'application/json'}),'LGT-'+j.n+'-V'+j.rev+'.lgt')}
 function base(f){return new Promise((res,rej)=>{let r=new FileReader;r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f)})}
