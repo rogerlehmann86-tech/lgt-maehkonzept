@@ -9,7 +9,8 @@
 #work .flag10{border:1px solid #cc2431;border-left:5px solid #cc2431;background:#fff1f1;padding:16px;border-radius:10px;margin-bottom:14px}
 #work .flag10 .tag:not(.ok){background:#b81620;color:white}
 #work details summary{cursor:pointer}
-.group11{background:#edf5f1;padding:12px 16px;border-radius:8px;margin-bottom:12px;font-size:14px}.group11 .flag10{margin-top:8px}.mapChip{display:inline-flex;justify-content:center;align-items:center;font-size:12px;font-weight:700;min-width:24px;height:24px;border-radius:20px;padding:0 4px;margin:2px 5px 2px 0}</style>
+.group11{background:#edf5f1;padding:12px 16px;border-radius:8px;margin-bottom:12px;font-size:14px}.group11 .flag10{margin-top:8px}.mapChip{display:inline-flex;justify-content:center;align-items:center;font-size:12px;font-weight:700;min-width:24px;height:24px;border-radius:20px;padding:0 4px;margin:2px 5px 2px 0}.zoneBuild{background:#eff5fc;border-radius:8px;padding:12px;margin:12px 0;justify-content:space-between;color:#174584}.zoneBuild button{color:#154cb1;border-color:#b6cae3}
+</style>
 <header><img alt="LGT" style="background:white;padding:6px;width:160px" src="data:image/jpeg;base64,__LOGO__"><b>Mähkonzept</b><small id=status></small><div class=push></div><button onclick="cloud()">Supabase · Laden / Speichern</button><button onclick="openLibrary()">Bilder</button><button onclick="openNew()">+ Auftrag</button><button onclick="pick('backup')">Öffnen</button><button onclick="backup()">Sichern</button><button class=go onclick="exportPDF()">Dossier erstellen ↓</button></header>
 <main><div id=top></div><nav id=nav></nav><div id=work></div><div class=sub>LGT · Lehmann Gerätetechnik GmbH &nbsp; | &nbsp; Änderungen bleiben zunächst im Browser. Über «Supabase» online speichern. Über «Sichern» eine Auftragskopie inklusive Offerte herunterladen. Vertrauliche Kundendaten.</div></main>
 <dialog id=dlg></dialog><div id=msg></div>
@@ -254,13 +255,84 @@ function preserveGround(v){
  }
 }
 
+// The plan owns zone membership. Only the construction grouping honours exceptions.
+function syncBuildGroups(v){
+ const previous=new Set(v.zoneGroupIds||[])
+ if(!previous.size&&!v.zones.length)return
+ const before=v.groups.slice(),next=before.map(id=>previous.has(id)?null:id)
+ const claimed=new Set()
+ for(const z of v.zones){
+  z.separate=(z.separate||[]).filter(key=>z.keys.includes(key))
+  const g=v.stationKeys.flatMap((key,i)=>z.keys.includes(key)&&!z.separate.includes(key)?[i]:[])
+  if(!g.length)continue
+  const prior=g.map(i=>before[i]).find(Boolean)
+  if(!z.buildId){
+   const reuse=prior&&!previous.has(prior)&&!claimed.has(prior)&&before.every((id,i)=>id!==prior||g.includes(i))
+   z.buildId=reuse?prior:crypto.randomUUID()
+   if(!reuse){
+    for(const store of [v.arrangement,v.gaps,v.margins]){
+     if(store&&prior&&store[prior]!=null)store[z.buildId]=store[prior]
+    }
+    if(v.margins)v.margins[z.buildId]??=v.margins[v.stationKeys[g[0]]]??10
+   }
+  }
+  claimed.add(z.buildId)
+  for(const i of g)next[i]=z.buildId
+ }
+ v.zoneGroupIds=[...claimed]
+ if(next.every((id,i)=>id===before[i]))return
+ preserveGround(v)
+ for(const [i,id] of before.entries()){
+  if(id&&id!==next[i]&&v.margins?.[id]!=null)v.margins[v.stationKeys[i]]=v.margins[id]
+ }
+ v.groups=next
+}
+function separateBuild(i,on){
+ const z=zoneOf(i),key=j.stationKeys[i]
+ if(!z)return
+ z.separate=(z.separate||[]).filter(k=>k!==key)
+ if(on)z.separate.push(key)
+}
+function changeBuildGroup(i,on){
+ preserveGround(j)
+ if(on){
+  separateBuild(i,true)
+  if(j.margins[j.groups[i]]!=null)j.margins[j.stationKeys[i]]=j.margins[j.groups[i]]
+  j.groups[i]=null
+ }
+ else separateBuild(i,false)
+ upgrade(j);save();render()
+ note('L'+(i+1)+(on?' hat jetzt eine eigene Bauanweisung.':' gehört wieder zur Baugruppe.')+' Der Lageplan bleibt unverändert.')
+}
+function zoneBuildControl(i){
+ const z=zoneOf(i)
+ if(!z||!z.separate)return ''
+ const detached=z.separate.includes(j.stationKeys[i])
+ const action=detached?'Wieder mit Baugruppe verbinden':'Aus Baugruppe lösen'
+ return '<div class="row zoneBuild"><span><b>'+esc(z.name)+'</b><br><small>'+(detached?(members(i).length>1?'Manuelle Baugruppe':'Eigene Bauanweisung'):'Automatisch nach Stationsbereich')+'</small></span><button type=button onclick="changeBuildGroup('+i+','+!detached+')">'+action+'</button></div>'
+}
 function combine(){
  const which=[...document.querySelectorAll('.pickstation:checked')].map(x=>Number(x.value))
  if(which.length<2)return note('Mindestens zwei Stationen auswählen.')
  const id=crypto.randomUUID()
- preserveGround(j);which.forEach(i=>j.groups[i]=id);stSave()
+ preserveGround(j)
+ const z=zoneOf(which[0])
+ const full=z&&which.length===z.keys.length&&which.every(i=>zoneOf(i)===z)
+ for(const i of which){
+  separateBuild(i,!full)
+  if(!full)j.groups[i]=id
+ }
+ stSave()
 }
-function ungroup(i){preserveGround(j);const id=j.groups[i];j.groups=j.groups.map(v=>v===id?null:v);stSave()}
+function ungroup(i){
+ preserveGround(j)
+ for(const n of members(i)){
+  separateBuild(n,true)
+  if(j.margins[j.groups[n]]!=null)j.margins[j.stationKeys[n]]=j.margins[j.groups[n]]
+  j.groups[n]=null
+ }
+ stSave()
+}
 function adopt(i){
  const g=clusters().find(a=>a.includes(i))
  if(!confirm('Alle Bauangaben und Auslassungen von L'+(i+1)+' für '+ids(g)+' übernehmen? Individuelle Bauangaben werden ersetzt. Namen und Positionen bleiben erhalten.'))return
@@ -268,8 +340,9 @@ function adopt(i){
  reset(['power','charge']);cleanStations(j);save();render()
 }
 function same(i){
- const id=j.groups[i]||crypto.randomUUID()
- j.groups[i]=id;j.groups.push(id)
+ const id=zoneOf(i)?null:(j.groups[i]||crypto.randomUUID())
+ if(id)j.groups[i]=id
+ j.groups.push(id)
  j.st.push(['Ladestation '+(j.st.length+1),...j.st[i].slice(1)])
  const key=crypto.randomUUID();j.stationKeys.push(key);zoneOf(i)?.keys.push(key)
  j.pos.push(j.pos[i]?.slice()||null);j.omit.push([...j.omit[i]]);stSave()
@@ -310,8 +383,8 @@ function groundHint(i){
  return '<button onclick="go(4)" class="'+(isOpenQuestion(q)?'needs-entry':'')+'">'+(q.ignored?'Zuständigkeit ignoriert':q.ok?'Zuständigkeit geklärt':'Zuständigkeit klären →')+'</button>'
 }
 function stationUI(){
- return stationAlerts()+'<datalist id=socketTypes><option value="Einzeldose 230V IP55"><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Die Bauangaben werden innerhalb einer Gruppe automatisch abgeglichen. Gerät, Name und Standort bleiben je Station erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse enthalten die Zwischenräume und den Aussenabstand an allen vier Seiten. Beide Abstände sind separat einstellbar. Strombedarf je Station in Ampere eingeben. Die Vorsicherung erscheint als Planungswert in den Bauanweisungen im PDF.</p></section>'+
- j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button class="'+(j.pos[i]?'':'needs-entry')+'" onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div>'+stationUnits(i)+'<div id="groupInfo'+i+'">'+groupNote(i)+'</div><p class=sub>Rot hinterlegte Felder sind noch offen. Mit «Entfällt» lässt du ein leeres Feld im Dossier weg. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+order.map(k=>'<div>'+stationField(i,k)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
+ return stationAlerts()+'<datalist id=socketTypes><option value="Einzeldose 230V IP55"><option value="IP55"><option value="IP44"><option value="T13 IP55"><option value="T23 IP55"></datalist><datalist id=socketQty>'+Array.from({length:11},(_,k)=>'<option value="'+k+'">').join('')+'</datalist><section><div class=row><h2>Bauanweisungen</h2><button onclick="more()">+ Weitere Station</button></div><p>Stationen im selben Planbereich bilden automatisch eine Baugruppe. Mit «Aus Baugruppe lösen» erhält eine Station eine eigene Bauanweisung. Position und Zuordnung im Lageplan bleiben erhalten.</p><div class=bar>'+j.st.map((s,i)=>'<label><input type=checkbox class=pickstation value="'+i+'"> L'+(i+1)+'</label>').join('')+'<button class=go onclick="combine()">Zusammenfassen</button></div><hr><div id=overview>'+stationOverview()+'</div><p class=sub>Abmessungen je Station in cm. Die Gesamtmasse enthalten die Zwischenräume und den Aussenabstand an allen vier Seiten. Beide Abstände sind separat einstellbar. Strombedarf je Station in Ampere eingeben. Die Vorsicherung erscheint als Planungswert in den Bauanweisungen im PDF.</p></section>'+
+ j.st.map((s,i)=>'<section><div class=row><h2>Station L'+(i+1)+'</h2><div class=bar><button class="'+(j.pos[i]?'':'needs-entry')+'" onclick="choose('+i+')">'+(j.pos[i]?'Verschieben':'Positionieren')+'</button><button onclick="same('+i+')">+ Am selben Standort</button>'+'<button onclick="more('+i+')">Kopieren</button>'+(j.st.length>1?'<button onclick="removeSt('+i+')">Entfernen</button>':'')+'</div></div>'+stationUnits(i)+zoneBuildControl(i)+'<div id="groupInfo'+i+'">'+groupNote(i)+'</div><p class=sub>Rot hinterlegte Felder sind noch offen. Mit «Entfällt» lässt du ein leeres Feld im Dossier weg. Eine neue Eingabe aktiviert es wieder.</p><button onclick="skip('+i+',-1,true)">Alle leeren Felder weglassen</button> <button onclick="skip('+i+',-1,false)">Leere Felder wieder öffnen</button><div class=pair>'+order.map(k=>'<div>'+stationField(i,k)+'<label id="opt'+i+'_'+k+'" style="margin-top:-6px;color:#59626b;font-weight:400" '+(s[k]?.trim()?'hidden':'')+'><input type=checkbox '+(j.omit[i][k]?'checked':'')+' onchange="skip('+i+','+k+',this.checked)"> Entfällt</label></div>').join('')+'</div></section>').join('')+'<button onclick="more()">+ Weitere Station</button>'
 }
 
 function lawnKey(a,i){
@@ -649,7 +722,7 @@ function labelSelector(side,action){
 }
 function setZoneSide(i,side){j.zones[i].side=side;save();map()}
 function zoneList(){
- return '<section><div class=row><h2>Stationsbereiche</h2><button class=go onclick="editZone()">+ Bereich zeichnen</button></div><p class=sub>Eine Fläche für mehrere Ladestationen. Mähflächen und Baugruppen bleiben unverändert.</p>'+j.zones.map((z,i)=>'<hr><b>'+esc(z.name)+'</b><p>'+esc(ids(zoneMembers(z))||'Keine Station zugeordnet')+'</p>'+labelSelector(z.side,'setZoneSide('+i+',this.value)')+'<div class=bar><button onclick="zoomZone('+i+')">Anzeigen</button><button onclick="editZone('+i+')">Zuordnen / bearbeiten</button><button onclick="deleteZone('+i+')">Löschen</button></div>').join('')+'</section>'
+ return '<section><div class=row><h2>Stationsbereiche</h2><button class=go onclick="editZone()">+ Bereich zeichnen</button></div><p class=sub>Die Stationen eines Bereichs erhalten eine gemeinsame Bauanweisung. Unter «Stationen» kannst du einzelne davon lösen.</p>'+j.zones.map((z,i)=>'<hr><b>'+esc(z.name)+'</b><p>'+esc(ids(zoneMembers(z))||'Keine Station zugeordnet')+'</p>'+labelSelector(z.side,'setZoneSide('+i+',this.value)')+'<div class=bar><button onclick="zoomZone('+i+')">Anzeigen</button><button onclick="editZone('+i+')">Zuordnen / bearbeiten</button><button onclick="deleteZone('+i+')">Löschen</button></div>').join('')+'</section>'
 }
 function zoomZone(i){
  const p=j.zones[i].p.map(xy),x=p.map(q=>q[0]),y=p.map(q=>q[1])
@@ -726,7 +799,7 @@ function saveZone(){
  if((move.some(i=>j.pos[i])||changed.length)&&!confirm([move.length?'Positionen neu setzen für '+ids(move)+'.':'',changed.length?'Aus anderen Bereichen übernehmen: '+ids(changed)+'.':'','Bereich speichern?'].filter(Boolean).join('\n')))return
  for(const z of j.zones)z.keys=z.keys.filter(k=>!keys.includes(k))
  for(const i of move)j.pos[i]=points[chosen.indexOf(i)]
- j.zones[idx<0?j.zones.length:idx]={name,p:pts,keys,side:draftZone.side}
+ j.zones[idx<0?j.zones.length:idx]={...j.zones[idx],name,p:pts,keys,side:draftZone.side}
  draftZone=null;draw='';pts=[];saveMapChange();note('Bereich gespeichert. Fahrwege bitte prüfen.')
 }
 function choose(i){
@@ -814,6 +887,7 @@ function cleanStations(v){
   }
  })
  for(const z of v.zones)z.keys=z.keys.filter(k=>v.stationKeys.includes(k))
+ syncBuildGroups(v)
  sharedQuestions(v,keep)
  v.q=keep
  for(const r of v.routes)if(r.type==='line')r.pathKey??=crypto.randomUUID()
