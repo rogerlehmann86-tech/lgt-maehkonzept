@@ -702,8 +702,12 @@ function locs(){return j.pos.map((p,i)=>p?{geometry:{coordinates:p},index:i}:nul
 let draftZone=null
 function zoneOf(i,v=j){return v.zones?.find(z=>z.keys.includes(v.stationKeys[i]))}
 function zoneMembers(z){return j.stationKeys.flatMap((key,i)=>z.keys.includes(key)?[i]:[])}
+function labelSelector(side,action){
+ return '<label>Beschriftung der Stationen<select style="width:100%;min-height:42px;padding:6px 10px;margin:4px 0 10px" onchange="'+action+'">'+[['auto','Automatisch'],['right','Rechts'],['left','Links'],['above','Oben'],['below','Unten']].map(([v,t])=>'<option value="'+v+'" '+(v===side?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'
+}
+function setZoneSide(i,side){j.zones[i].side=side;save();map()}
 function zoneList(){
- return '<section><div class=row><h2>Stationsbereiche</h2><button class=go onclick="editZone()">+ Bereich zeichnen</button></div><p class=sub>Eine Fläche für mehrere Ladestationen. Mähflächen und Baugruppen bleiben unverändert.</p>'+j.zones.map((z,i)=>'<hr><b>'+esc(z.name)+'</b><p>'+esc(ids(zoneMembers(z))||'Keine Station zugeordnet')+'</p><div class=bar><button onclick="zoomZone('+i+')">Anzeigen</button><button onclick="editZone('+i+')">Zuordnen / bearbeiten</button><button onclick="deleteZone('+i+')">Löschen</button></div>').join('')+'</section>'
+ return '<section><div class=row><h2>Stationsbereiche</h2><button class=go onclick="editZone()">+ Bereich zeichnen</button></div><p class=sub>Eine Fläche für mehrere Ladestationen. Mähflächen und Baugruppen bleiben unverändert.</p>'+j.zones.map((z,i)=>'<hr><b>'+esc(z.name)+'</b><p>'+esc(ids(zoneMembers(z))||'Keine Station zugeordnet')+'</p>'+labelSelector(z.side,'setZoneSide('+i+',this.value)')+'<div class=bar><button onclick="zoomZone('+i+')">Anzeigen</button><button onclick="editZone('+i+')">Zuordnen / bearbeiten</button><button onclick="deleteZone('+i+')">Löschen</button></div>').join('')+'</section>'
 }
 function zoomZone(i){
  const p=j.zones[i].p.map(xy),x=p.map(q=>q[0]),y=p.map(q=>q[1])
@@ -713,13 +717,13 @@ function zoomZone(i){
 }
 function editZone(i=-1){
  const z=j.zones[i]
- draftZone={i,name:z?.name||'Stationsbereich '+(j.zones.length+1),keys:z?[...z.keys]:[]}
+ draftZone={i,side:z?.side||'auto',name:z?.name||'Stationsbereich '+(j.zones.length+1),keys:z?[...z.keys]:[]}
  draw='zone';editing=-1;pts=z?structuredClone(z.p):[];render()
  if(z)zoomZone(i)
  $('map').scrollIntoView?.({block:'nearest'})
 }
 function zoneForm(){
- return '<section><h2>Stationsbereich</h2><label>Bezeichnung<input id=zoneName value="'+esc(draftZone.name)+'" oninput="draftZone.name=this.value"></label><p>Ecken im Plan anklicken. Die Fläche schliesst sich automatisch.</p><div class=bar><button onclick="pts.pop();map()">Letzten Punkt zurück</button><button onclick="pts=[];map()">Neu zeichnen</button></div><p id=zonePoints class=sub></p><h3>Ladestationen zuordnen</h3><div class=bar><button onclick="selectZones(true)">Alle auswählen</button><button onclick="selectZones(false)">Keine</button></div>'+j.st.map((a,i)=>{
+ return '<section><h2>Stationsbereich</h2><label>Bezeichnung<input id=zoneName value="'+esc(draftZone.name)+'" oninput="draftZone.name=this.value"></label>'+labelSelector(draftZone.side,'draftZone.side=this.value;map()')+'<p>Ecken im Plan anklicken. Die Fläche schliesst sich automatisch.</p><div class=bar><button onclick="pts.pop();map()">Letzten Punkt zurück</button><button onclick="pts=[];map()">Neu zeichnen</button></div><p id=zonePoints class=sub></p><h3>Ladestationen zuordnen</h3><div class=bar><button onclick="selectZones(true)">Alle auswählen</button><button onclick="selectZones(false)">Keine</button></div>'+j.st.map((a,i)=>{
  const old=zoneOf(i)
  return '<label style="display:block;margin:10px 0"><input type=checkbox class=zonePick value="'+i+'" '+(draftZone.keys.includes(j.stationKeys[i])?'checked':'')+'> '+chip(i+1,true)+esc(a[0])+(old&&old!==j.zones[draftZone.i]?' · bisher '+esc(old.name):'')+'</label>'
  }).join('')+'<label><input type=checkbox id=spreadZone '+(draftZone.i<0?'checked':'')+'> Alle gewählten Stationen gleichmässig verteilen</label><p class=sub>Ohne Häkchen bleiben Positionen innerhalb des Bereichs erhalten. Stationen ausserhalb werden hinein verschoben. Abgewählte Stationen behalten ihre Position.</p><div class=bar><button class=go onclick="saveZone()">Bereich speichern</button><button onclick="closeZone()">Abbrechen</button></div></section>'
@@ -780,7 +784,7 @@ function saveZone(){
  if((move.some(i=>j.pos[i])||changed.length)&&!confirm([move.length?'Positionen neu setzen für '+ids(move)+'.':'',changed.length?'Aus anderen Bereichen übernehmen: '+ids(changed)+'.':'','Bereich speichern?'].filter(Boolean).join('\n')))return
  for(const z of j.zones)z.keys=z.keys.filter(k=>!keys.includes(k))
  for(const i of move)j.pos[i]=points[chosen.indexOf(i)]
- j.zones[idx<0?j.zones.length:idx]={name,p:pts,keys}
+ j.zones[idx<0?j.zones.length:idx]={name,p:pts,keys,side:draftZone.side}
  draftZone=null;draw='';pts=[];saveMapChange();note('Bereich gespeichert. Fahrwege bitte prüfen.')
 }
 function choose(i){
@@ -1479,8 +1483,92 @@ function zoneShape(p,draft){
 }
 j.zones.forEach((z,i)=>{if(print||draftZone?.i!==i)zoneShape(z.p,false)})
 if(!print&&draftZone)zoneShape(pts,true)
+const lined=new Set()
+const zoneBoxes=j.zones.map(z=>{
+ const screen=z.p.map(pt),xs=screen.map(a=>a[0]),ys=screen.map(a=>a[1])
+ const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys)
+ return {l,r,t,b,x:(l+r)/2,y:(t+b)/2,w:(r-l)/2,radius:(b-t)/2}
+})
+const visible=([x,y])=>x>=0&&x<=900&&y>=0&&y<=900
+const protectedZones=zoneBoxes.filter(q=>q.w<370&&q.radius<370)
+used.push(...protectedZones)
+function stationRow(z,box){
+ const list=zoneMembers(z).filter(i=>j.pos[i]&&visible(pt(j.pos[i]))&&(!detailGroup||detailGroup.includes(i)))
+ if(!list.length)return
+ const sideChoice=!print&&j.zones[draftZone?.i]===z?draftZone.side:z.side
+ const n=list.length,clamp=(x,l,h)=>Math.max(l,Math.min(h,x))
+ const pitch=Math.min(52,866/n),radius=pitch*.427,half=(n-1)*pitch/2
+ const midX=clamp(box.x,0,900),midY=clamp(box.y,0,900)
+ const fine=Math.max(box.w,box.radius)>65
+ const positions=list.map(i=>pt(j.pos[i]))
+ const span=axis=>Math.max(...positions.map(p=>p[axis]))-Math.min(...positions.map(p=>p[axis]))
+ const spans=[span(0),span(1)]
+ const obstacles=[...labelsForAreas,...labelsForPaths].map(([p])=>pt(p))
+ let best=Infinity,layout
+ for(const side of ['right','left','above','below']){
+  const vertical=side==='left'||side==='right',sign=side==='right'||side==='below'?1:-1
+  const edge=clamp(({left:box.l,right:box.r,above:box.t,below:box.b})[side],0,900)
+  const order=fine?[...list].sort((i,k)=>pt(j.pos[i])[vertical?1:0]-pt(j.pos[k])[vertical?1:0]):list
+  const extent=half+radius+6
+  for(const offset of [0,52,-52,104,-104,156,-156,208,-208]){
+   const along=clamp((vertical?midY:midX)+offset,extent,900-extent)
+   for(const gap of [68,120,172,224]){
+    const across=clamp(edge+sign*gap,radius+7,893-radius)
+    const dist=sign*(across-edge)
+    const row=order.map((i,k)=>{
+     const v=along+k*pitch-half
+     return {i,x:vertical?across:v,y:vertical?v:across,w:radius,radius}
+    })
+    let score=gap+Math.abs(along-(vertical?midY:midX))*.8+(dist<48?5000:0)
+    if(fine&&spans[vertical?0:1]>spans[vertical?1:0]*1.1)score+=400
+    if(sideChoice&&sideChoice!=='auto'&&sideChoice!==side)score+=2200
+    if(dist<radius+9)score+=15000
+    for(const a of row){
+     if(a.x<85&&a.y<75)score+=2000
+     for(const m of used)if(Math.abs(m.x-a.x)<m.w+radius+5&&Math.abs(m.y-a.y)<m.radius+radius+5)score+=10000
+     for(const [x,y] of obstacles){
+      if(Math.hypot(a.x-x,a.y-y)<54)score+=60
+     }
+    }
+    if(score<best){best=score;layout=row}
+   }
+  }
+ }
+ const row=layout
+ const link=(a,b,width)=>{
+  const path='M'+a.join(' ')+'L'+b.join(' ')
+  leaders.push('<path d="'+path+'" stroke="white" stroke-width="'+(width+2.5)+'"/><path d="'+path+'" stroke="'+stationBlue+'" stroke-width="'+width+'"/>')
+ }
+ if(!fine){
+  const start=pt(labelPoint([z.p]))
+  const target=row.reduce((a,b)=>Math.hypot(a.x-start[0],a.y-start[1])<=Math.hypot(b.x-start[0],b.y-start[1])?a:b)
+  const dx=target.x-start[0],dy=target.y-start[1]
+  let low=0,high=1
+  const at=t=>[start[0]+dx*t,start[1]+dy*t]
+  const ring=z.p.map(pt)
+  for(let i=0;i<14;i++){
+   const t=(low+high)/2
+   if(pointInRing(at(t),ring)>=0)low=t
+   else high=t
+  }
+  link([target.x,target.y],at(low),3)
+ }else{
+  for(const {i,x,y} of row)link(pt(j.pos[i]),[x,y],2)
+  for(const [x,y] of positions)leaders.push('<circle cx="'+x+'" cy="'+y+'" r="5" fill="#154cb1" stroke="white" stroke-width="2"/>')
+ }
+ const first=row[0],last=row.at(-1)
+ if(n>1)leaders.push('<path d="M'+first.x+' '+first.y+'L'+last.x+' '+last.y+'" stroke="white" stroke-linecap="round" stroke-width="'+(radius*2+4)+'"/>')
+ for(const item of row){
+  const {x,y,i}=item,t='L'+(i+1),size=Math.min(radius*.98,radius*2.7/t.length)
+  used.push(item);lined.add(i)
+  marks.push('<g class="stationLabel"><circle cx="'+x+'" cy="'+y+'" r="'+radius+'" fill="#154cb1" stroke="white" stroke-width="3"/><text x="'+x+'" y="'+(y+size*.35)+'" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="'+size+'" fill="white">'+t+'</text></g>')
+ }
+}
+j.zones.forEach((z,i)=>stationRow(z,zoneBoxes[i]))
+
 const pins=new Map()
 for(const a of locs()){
+ if(lined.has(a.index))continue
  if(detailGroup&&!detailGroup.includes(a.index))continue
  const key=a.geometry.coordinates.join(',')
  if(!pins.has(key))pins.set(key,[])
