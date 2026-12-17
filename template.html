@@ -814,13 +814,73 @@ function svcAdd(){j.services.push({name:'',desc:'',qty:'1',price:'',unit:'pro Ja
 function num(v){return Number(String(v).trim().replace(/[’' ]/g,'').replace(',','.'))}
 function price(s){let a=num(s.qty),b=num(s.price);if(!String(s.price).trim()||!(a>0&&b>=0&&Number.isFinite(a*b)))return '';return 'CHF '+(Math.round(a*Math.round(b*100))/100).toLocaleString('de-CH',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function svcUI(){return '<section><div class=row><h2>Optionale Serviceangebote</h2><button class=go onclick="svcAdd()">+ Serviceleistung</button></div><p>Diese Preise erscheinen separat in der Präsentation und verändern das Offerttotal nicht.</p>'+j.services.map((s,i)=>'<div id="svc'+i+'"><hr><div class=row><h3>Service '+(i+1)+'</h3><button onclick="if(confirm(\'Service entfernen?\')){j.services.splice('+i+',1);save();render()}">Entfernen</button></div><div class=pair>'+['name','unit','qty','price','tax','desc'].map((k,h)=>field(['Bezeichnung','Abrechnung (z. B. pro Saison)','Menge','Einzelpreis in CHF','MwSt.-Angabe','Beschreibung'][h],'services.'+i+'.'+k,s[k],h===5)).join('')+'</div><b id="sum'+i+'">'+esc(price(s)||'Preis offen')+'</b></div>').join('')+'</section>'}
-async function brand(doc,img){let found=0;
-for(let p of doc.getPages()){
- let xo=p.node.Resources()?.lookupMaybe(PDFLib.PDFName.of('XObject'),PDFLib.PDFDict);if(!xo)continue;
- for(let key of xo.keys()){let obj=xo.lookup(key);if(obj?.dict?.get(PDFLib.PDFName.of('Width'))?.asNumber()!==1116)continue;
- let hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',obj.getContents())),b=>b.toString(16).padStart(2,'0')).join('');
- if(hash==='9e34b509feaaf69d97eeecf0acbc3dffee9b9a5b6e5228a5687a3cfccf370f66'){xo.set(key,img.ref);found++}
- }}return found}
+// Recognise the original ERP logo by its exact stream or visual fingerprint.
+const oldLogoSignature='001023000000000000000000000000000254985000000000000000000000000022976290041144332241413213224130029852920933a97979999598497997a0029752712a25a97999aaa79a5a99a9900295711029a89a7596899968858785700281710022222221110000000000000000001012000000000000000000000000'
+async function oldLogoLooksLike(obj,w,h){
+ if(w<100||h<20||w*h>8000000||Math.abs(w/h-1116/263)>.25)return false;
+ const name=PDFLib.PDFName.of,dict=obj.dict;
+ let pixels,channels;
+ try{
+  const filter=dict.get(name('Filter'))?.toString()||'';
+  if(filter==='/DCTDecode'||filter==='[ /DCTDecode ]'){
+   const bitmap=await createImageBitmap(new Blob([obj.getContents()],{type:'image/jpeg'}));
+   try{if(bitmap.width!==w||bitmap.height!==h)return false;
+    const c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(bitmap,0,0);pixels=ctx.getImageData(0,0,w,h).data;channels=4;
+   }finally{bitmap.close()}
+  }else{
+   if(dict.get(name('BitsPerComponent'))?.asNumber()!==8||dict.has(name('Decode'))||dict.has(name('SMask'))||dict.has(name('Mask')))return false;
+   const color=dict.get(name('ColorSpace'))?.toString();
+   channels=color==='/DeviceRGB'?3:color==='/DeviceGray'?1:0;
+   if(!channels)return false;
+   pixels=PDFLib.decodePDFRawStream(obj).decode();
+   if(pixels.length!==w*h*channels)return false;
+  }
+  let error=0;
+  for(let y=0;y<8;y++)for(let x=0;x<32;x++){
+   let sum=0,n=0;
+   for(let v=Math.floor(y*h/8);v<Math.floor((y+1)*h/8);v++)for(let u=Math.floor(x*w/32);u<Math.floor((x+1)*w/32);u++){
+    const i=(v*w+u)*channels;
+    sum+=channels===1?pixels[i]:(pixels[i]+pixels[i+1]+pixels[i+2])/3;n++;
+   }
+   error+=Math.abs((255-sum/n)/17-parseInt(oldLogoSignature[y*32+x],16));
+  }
+  return error/256<.85;
+ }catch(e){console.warn('ERP-Logo: Bildvergleich nicht möglich',e);return false}
+}
+async function brand(doc,img){
+ const name=PDFLib.PDFName.of,seen=new Set(),checked=new Map();let found=0;
+ async function visit(resources){
+  const xo=resources?.lookupMaybe(name('XObject'),PDFLib.PDFDict);if(!xo||seen.has(xo))return;
+  seen.add(xo);
+  for(const key of xo.keys()){
+   const obj=xo.lookup(key),dict=obj?.dict;if(!dict)continue;
+   const subtype=dict.get(name('Subtype'))?.toString();
+   if(subtype==='/Form'){await visit(dict.lookupMaybe(name('Resources'),PDFLib.PDFDict));continue}
+   if(subtype!=='/Image')continue;
+   if(obj===doc.context.lookup(img.ref)){found++;continue}
+   const w=dict.get(name('Width'))?.asNumber(),h=dict.get(name('Height'))?.asNumber();
+   if(!w||!h)continue;
+   let match=checked.get(obj);
+   if(match===undefined){
+    match='';
+    if(w>=100&&h>=20&&Math.abs(w/h-1116/263)<.3){
+     try{if(globalThis.crypto?.subtle){
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',obj.getContents())),b=>b.toString(16).padStart(2,'0')).join('');
+      if(hash==='9e34b509feaaf69d97eeecf0acbc3dffee9b9a5b6e5228a5687a3cfccf370f66')match='old';
+      if(hash==='867046b4b46f06505a9dd1c6d894689df1b951cd8d7312cc2fe9d44dd206dbc5')match='new';
+     }}catch(e){console.warn('ERP-Logo: Prüfsumme nicht verfügbar',e)}
+     if(!match&&await oldLogoLooksLike(obj,w,h))match='old';
+    }
+    checked.set(obj,match);
+   }
+   if(match==='old'){xo.set(key,img.ref);found++}
+   else if(match==='new')found++;
+  }
+ }
+ for(const p of doc.getPages())await visit(p.node.Resources());
+ return found;
+}
 
 function note(s){$('msg').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',4500)}
 function areas(g=j.g){return g.features.filter(f=>f.geometry?.type==='Polygon').sort((a,b)=>a.properties.areaId-b.properties.areaId)}
@@ -1602,7 +1662,7 @@ for(const g of clusters()){
  group.at(-1).h+=12;builds.push(group)
 }
 paginate('Bauanweisungen',builds)
-let orig=await PDFDocument.load(bytes(j.pdf));let matched=await brand(orig,await orig.embedJpg(bytes(logo)));if(!matched&&!confirm('Kein bekanntes ERP-Logo gefunden. Offertseiten unverändert übernehmen?'))throw Error('Export abgebrochen');for(let p of await d.copyPages(orig,orig.getPageIndices()))d.addPage(p);d.setTitle('Mähkonzept – Offerte '+j.n);return await d.save()}
+let orig=await PDFDocument.load(bytes(j.pdf));let matched=await brand(orig,await orig.embedJpg(bytes(logo)));if(!matched&&!confirm('Das alte ERP-Logo wurde nicht sicher erkannt. Die Offertseiten behalten ihr Original-Logo. Trotzdem exportieren?'))throw Error('Export abgebrochen');for(let p of await d.copyPages(orig,orig.getPageIndices()))d.addPage(p);d.setTitle('Mähkonzept – Offerte '+j.n);return await d.save()}
 async function exportPDF(){if(!j)return openNew();const bad=j.st.findIndex((s,i)=>[7,8,10,11].some(k=>invalid(i,k)));if(bad>=0){go(3);document.querySelector('[data-k="st.'+bad+'.'+[7,8,10,11].find(k=>invalid(bad,k))+'"]').focus();return note('Zahlenwert bei L'+(bad+1)+' prüfen.')}if(j.services.some(s=>!s.name.trim()||!price(s)||!s.unit.trim()||!s.tax.trim())){go(2);return note('Serviceangebote bitte vollständig ausfüllen oder entfernen.')}if(draw||placing>=0)return note('Zeichnung zuerst abschliessen oder abbrechen.');try{note('Dossier wird erstellt …');$('dlg').innerHTML='<h2>Dossier wird erstellt …</h2>';$('dlg').showModal();let data=await build();download(new Blob([data],{type:'application/pdf'}),'Dossier-'+j.n+'-V'+j.rev+'.pdf');note('Dossier erstellt.')}catch(e){alert(e.message)}finally{$('dlg').close()}}
 login()
 </script></html>
